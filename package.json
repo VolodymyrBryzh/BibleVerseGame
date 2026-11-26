@@ -1,20 +1,19 @@
 {
-	"name": "bible-verse-game",
+	"name": "bible-verse-game-monorepo",
 	"private": true,
-	"version": "1.0.0",
-	"type": "module",
+	"version": "2.0.0",
+	"workspaces": [
+		"frontend",
+		"backend"
+	],
 	"scripts": {
-		"dev": "vite",
-		"build": "tsc && vite build",
-		"preview": "vite preview"
-	},
-	"devDependencies": {
-		"@types/node": "^25.6.0",
-		"typescript": "^6.0.3",
-		"vite": "^6.4.2"
-	},
-	"dependencies": {
-		"dexie": "^4.4.2",
-		"firebase": "^12.12.1"
+		"dev:frontend": "npm run dev --workspace=frontend",
+		"dev:backend": "npm run dev --workspace=backend",
+		"build:frontend": "npm run build --workspace=frontend",
+		"build:backend": "npm run build --workspace=backend",
+		"build": "npm run build:backend && npm run build:frontend",
+		"test:backend": "npm run test --workspace=backend",
+		"test": "npm run test:backend",
+		"deploy:firebase": "npx firebase-tools deploy --only functions,firestore:rules"
 	}
 }

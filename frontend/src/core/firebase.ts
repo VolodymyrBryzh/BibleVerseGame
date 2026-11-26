@@ -1,8 +1,13 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, User, setPersistence, indexedDBLocalPersistence } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import {
+	getAuth,
+	GoogleAuthProvider,
+	onAuthStateChanged,
+	User,
+	setPersistence,
+	indexedDBLocalPersistence,
+} from 'firebase/auth';
 
-// TODO: Replace with your project's customized Firebase configuration
 const firebaseConfig = {
 	apiKey: "AIzaSyBmBLtbarrkDb7DyP2cEey1xfc6-Rh8XQk",
 	authDomain: "bible-verse-game-seven.firebaseapp.com",
@@ -13,13 +18,17 @@ const firebaseConfig = {
 	measurementId: "G-Q0T8XB7D78"
 };
 
-// Initialize Firebase
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-setPersistence(auth, indexedDBLocalPersistence); // Even more robust persistence
-export const db = getFirestore(app);
+setPersistence(auth, indexedDBLocalPersistence);
 export const googleProvider = new GoogleAuthProvider();
 
 export const onAuth = (callback: (user: User | null) => void) => {
 	onAuthStateChanged(auth, callback);
 };
+
+export async function getAuthToken(forceRefresh = false): Promise<string | null> {
+	const user = auth.currentUser;
+	if (!user) return null;
+	return user.getIdToken(forceRefresh);
+}

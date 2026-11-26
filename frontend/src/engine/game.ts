@@ -137,12 +137,9 @@ const Game = {
 
     if (this.currentVerse && this.currentTranslation && this.currentMode) {
       try {
-        await Stats.record(this.currentVerse.id, this.currentMode, this.currentTranslation, success, accuracy, duration);
+        xpEarned = await Stats.record(this.currentVerse.id, this.currentMode, this.currentTranslation, success, accuracy, duration);
       } catch (e) {
         console.error('Stats record failed:', e);
-      }
-      if (success) {
-        xpEarned = XP.award(this.currentMode);
       }
     }
     this._showResult(success, accuracy, correctText, xpEarned);

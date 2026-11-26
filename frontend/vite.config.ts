@@ -9,7 +9,7 @@ export default defineConfig({
 		rollupOptions: {
 			output: {
 				manualChunks: {
-					firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore', 'firebase/messaging'],
+					firebase: ['firebase/app', 'firebase/auth', 'firebase/messaging'],
 					dexie: ['dexie']
 				}
 			}
@@ -20,5 +20,11 @@ export default defineConfig({
 		open: true,
 		strictPort: true,
 		host: true,
+		proxy: {
+			'/api': {
+				target: 'http://localhost:8080',
+				changeOrigin: true,
+			}
+		}
 	}
 });

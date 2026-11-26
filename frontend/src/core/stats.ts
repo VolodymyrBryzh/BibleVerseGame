@@ -3,8 +3,8 @@ import UI from '../ui/ui';
 import XP from './xp';
 import { toast } from '../utils/helpers';
 import { GAME_CONFIG } from '../constants/config';
-import { db as fdb, auth } from './firebase';
-import { collection, getDocs, addDoc, doc, getDoc, setDoc } from 'firebase/firestore';
+import { auth } from './firebase';
+import { apiClient } from './api';
 
 export interface StatsOverview {
   total: number;
@@ -44,46 +44,34 @@ const Stats = {
     await this.refreshCache();
 
     if (auth.currentUser) {
-      this.syncFromFirestore()
+      this.syncFromBackend()
+        .then(() => this.refreshCache())
         .then(() => {
-          this.refreshCache().then(() => {
-            if ((window as any).Dashboard) (window as any).Dashboard.render();
-          });
+          if ((window as any).Dashboard) (window as any).Dashboard.render();
         })
         .catch(e => console.error('Stats: Background sync failed', e));
     }
   },
 
-  async syncFromFirestore(): Promise<void> {
+  async syncFromBackend(): Promise<void> {
     if (!auth.currentUser) return;
-    const uid = auth.currentUser.uid;
+    const data = await apiClient.bootstrap();
+    const { metadata, attempts } = data.stats;
 
-    try {
-      const metaRef = doc(fdb, `users/${uid}/metadata`, 'stats');
-      const metaSnap = await getDoc(metaRef);
-      if (metaSnap.exists()) {
-        const data = metaSnap.data();
-        this._streak = data.streak || 0;
-        this._bestStreak = data.bestStreak || 0;
-        this._lastActiveDate = data.lastActiveDate || '';
-        this._lastFreezeDate = data.lastFreezeDate || '';
-      }
+    this._streak = metadata.streak || 0;
+    this._bestStreak = metadata.bestStreak || 0;
+    this._lastActiveDate = metadata.lastActiveDate || '';
+    this._lastFreezeDate = metadata.lastFreezeDate || '';
 
-      const colRef = collection(fdb, `users/${uid}/stats`);
-      const snapshot = await getDocs(colRef);
+    localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.STREAK, this._streak.toString());
+    localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.BEST_STREAK, this._bestStreak.toString());
+    localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.LAST_ACTIVE_DATE, this._lastActiveDate);
+    localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.LAST_FREEZE_DATE, this._lastFreezeDate);
+    XP.setTotal(metadata.xp || 0);
 
-      const attempts: Attempt[] = [];
-      snapshot.forEach(d => {
-        attempts.push({ id: d.id, ...d.data() } as Attempt);
-      });
-
-      await db.stats.clear();
-      if (attempts.length > 0) {
-        await db.stats.bulkAdd(attempts);
-      }
-    } catch (e) {
-      console.error('Stats: Sync error', e);
-      throw e;
+    await db.stats.clear();
+    if (attempts.length > 0) {
+      await db.stats.bulkAdd(attempts);
     }
   },
 
@@ -150,7 +138,14 @@ const Stats = {
     localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.STREAK, this._streak.toString());
   },
 
-  async record(verseId: string, mode: string, translationKey: string, success: boolean, accuracy: number, duration?: number): Promise<void> {
+  async record(
+    verseId: string,
+    mode: string,
+    translationKey: string,
+    success: boolean,
+    accuracy: number,
+    duration?: number
+  ): Promise<number> {
     const attempt: Attempt = {
       verseId: verseId.toString(),
       mode,
@@ -161,29 +156,43 @@ const Stats = {
       duration: duration || 0,
     };
 
+    if (auth.currentUser) {
+      try {
+        const res = await apiClient.stats.recordAttempt({
+          verseId: attempt.verseId,
+          mode,
+          translationKey,
+          success,
+          accuracy,
+          duration: attempt.duration || 0,
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        });
+
+        await db.stats.put(res.attempt);
+        this._streak = res.metadata.streak;
+        this._bestStreak = res.metadata.bestStreak;
+        this._lastActiveDate = res.metadata.lastActiveDate;
+        this._lastFreezeDate = res.metadata.lastFreezeDate;
+
+        localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.STREAK, this._streak.toString());
+        localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.BEST_STREAK, this._bestStreak.toString());
+        localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.LAST_ACTIVE_DATE, this._lastActiveDate);
+        localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.LAST_FREEZE_DATE, this._lastFreezeDate);
+        XP.setTotal(res.metadata.xp);
+        await this.refreshCache();
+        return res.xpEarned;
+      } catch (e: any) {
+        console.warn('Backend stats sync failed, saving locally:', e?.message);
+      }
+    }
+
     await db.stats.add(attempt);
     if (success) this._updateDailyStreak();
 
     localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.STREAK, this._streak.toString());
     localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.BEST_STREAK, this._bestStreak.toString());
     await this.refreshCache();
-
-    if (auth.currentUser) {
-      const uid = auth.currentUser.uid;
-      try {
-        await addDoc(collection(fdb, `users/${uid}/stats`), attempt);
-        await setDoc(doc(fdb, `users/${uid}/metadata`, 'stats'), {
-          streak: this._streak,
-          bestStreak: this._bestStreak,
-          lastActiveDate: this._lastActiveDate,
-          lastFreezeDate: this._lastFreezeDate,
-          xp: XP.getTotal(),
-          lastUpdated: Date.now()
-        }, { merge: true });
-      } catch (e: any) {
-        console.warn('Firestore stats sync failed:', e?.message);
-      }
-    }
+    return success ? XP.award(mode) : 0;
   },
 
   getOverview(): StatsOverview {

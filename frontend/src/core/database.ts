@@ -1,14 +1,15 @@
 import Dexie, { Table } from 'dexie';
 import { BibleVerse } from '../constants/bibleData';
 import { GAME_CONFIG } from '../constants/config';
-import { db as fdb, auth } from './firebase';
-import { collection, getDocs, addDoc, deleteDoc, doc } from 'firebase/firestore';
+import { auth } from './firebase';
+import { apiClient } from './api';
 
 function loadGuestVerses(): BibleVerse[] {
 	const json = localStorage.getItem(GAME_CONFIG.STORAGE_KEYS.GUEST_VERSES);
 	if (!json) return [];
 	try { return JSON.parse(json) as BibleVerse[]; } catch { return []; }
 }
+
 function saveGuestVerses(verses: BibleVerse[]): void {
 	localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.GUEST_VERSES, JSON.stringify(verses));
 }
@@ -43,58 +44,33 @@ const VersesDB = {
 	_cache: [] as BibleVerse[],
 
 	async init(): Promise<void> {
-		console.log('VersesDB: Initializing...');
-
-		// Note: No built-in verses are loaded anymore.
-		// Load guest verses from localStorage if not logged in
 		if (!auth.currentUser) {
 			const stored = loadGuestVerses();
 			if (stored.length) {
 				await db.verses.clear();
 				await db.verses.bulkAdd(stored);
-				await this.refreshCache();
-				console.log(`VersesDB: Loaded ${stored.length} guest verses from localStorage.`);
 			}
 		}
 		await this.refreshCache();
-		console.log(`VersesDB: Local Ready. Cache has ${this._cache.length} verses.`);
 
-		// Start background sync if logged in
 		if (auth.currentUser) {
-			this.syncFromFirestore().then(() => {
-				console.log('VersesDB: Background sync complete.');
-				this.refreshCache().then(() => {
+			this.syncFromBackend()
+				.then(() => this.refreshCache())
+				.then(() => {
 					if ((window as any).Dashboard) (window as any).Dashboard.render();
-				});
-			}).catch(e => console.error('VersesDB: Background sync failed', e));
+				})
+				.catch(e => console.error('VersesDB: Background sync failed', e));
 		}
 	},
 
-	async syncFromFirestore(): Promise<void> {
+	async syncFromBackend(): Promise<void> {
 		if (!auth.currentUser) return;
-		const uid = auth.currentUser.uid;
-		console.log('VersesDB: Syncing from Firestore for UID:', uid);
+		const data = await apiClient.bootstrap();
+		const verses = data.verses || [];
 
-		try {
-			const colRef = collection(fdb, `users/${uid}/verses`);
-			const snapshot = await getDocs(colRef);
-
-			const verses: BibleVerse[] = [];
-			snapshot.forEach(doc => {
-				verses.push({ id: doc.id, ...doc.data() } as BibleVerse);
-			});
-
-			console.log(`VersesDB: Found ${verses.length} verses in cloud.`);
-
-
-
-			await db.verses.clear();
-			if (verses.length > 0) {
-				await db.verses.bulkAdd(verses);
-			}
-		} catch (e) {
-			console.error('VersesDB: Sync error', e);
-			throw e;
+		await db.verses.clear();
+		if (verses.length > 0) {
+			await db.verses.bulkAdd(verses);
 		}
 	},
 
@@ -116,31 +92,23 @@ const VersesDB = {
 	},
 
 	async addVerse(verseObj: BibleVerse): Promise<string> {
-		let finalId: string;
-
 		if (auth.currentUser) {
-			const uid = auth.currentUser.uid;
-			const { id, ...data } = verseObj;
-			const cleanData = JSON.parse(JSON.stringify(data));
-			const docRef = await addDoc(collection(fdb, `users/${uid}/verses`), cleanData);
-			finalId = docRef.id;
-			const newVerse = { ...cleanData, id: finalId } as BibleVerse;
-			await db.verses.put(newVerse);
-			this._cache.push(newVerse);
-		} else {
-			const id = await db.verses.add(verseObj);
-			finalId = id.toString();
-			await this.refreshCache();
-			saveGuestVerses(this._cache);
+			const { id: _ignored, ...payload } = verseObj;
+			const { item } = await apiClient.verses.create(payload);
+			await db.verses.put(item);
+			this._cache.push(item);
+			return item.id;
 		}
 
-		return finalId;
+		const id = await db.verses.add(verseObj);
+		await this.refreshCache();
+		saveGuestVerses(this._cache);
+		return id.toString();
 	},
 
 	async removeVerse(id: string): Promise<void> {
 		if (auth.currentUser) {
-			const uid = auth.currentUser.uid;
-			await deleteDoc(doc(fdb, `users/${uid}/verses`, id));
+			await apiClient.verses.remove(id);
 			const numericId = parseInt(id, 10);
 			if (!isNaN(numericId)) {
 				await db.verses.delete(numericId);
@@ -161,8 +129,6 @@ const VersesDB = {
 		if ((window as any).Dashboard) (window as any).Dashboard.render();
 	},
 
-
-
 	getTranslationText(verse: BibleVerse, translationKey: string): string {
 		return verse.translations[translationKey] || '';
 	},
@@ -174,14 +140,26 @@ const VersesDB = {
 	async importVerses(json: string): Promise<number> {
 		const data = JSON.parse(json);
 		if (!Array.isArray(data)) throw new Error('Очікується масив');
+
+		const valid = data.filter(v => v && v.book && v.chapter && v.verse && v.translations);
+		if (valid.length === 0) return 0;
+
+		if (auth.currentUser) {
+			const sanitized = valid.map(({ id: _ignored, ...rest }) => rest);
+			const res = await apiClient.verses.import(sanitized);
+			if (res.items.length > 0) {
+				await db.verses.bulkPut(res.items);
+				this._cache.push(...res.items);
+			}
+			return res.count;
+		}
+
 		let count = 0;
-		for (const v of data) {
-			if (!v.book || !v.chapter || !v.verse || !v.translations) continue;
+		for (const v of valid) {
 			await this.addVerse(v);
 			count++;
 		}
-		// After import, ensure persistence for guest mode
-		if (!auth.currentUser) saveGuestVerses(this._cache);
+		saveGuestVerses(this._cache);
 		return count;
 	},
 

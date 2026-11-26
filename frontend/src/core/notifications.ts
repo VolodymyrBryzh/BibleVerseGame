@@ -1,7 +1,7 @@
 import { getMessaging, getToken, onMessage } from 'firebase/messaging';
 import { getApp } from 'firebase/app';
-import { doc, setDoc, deleteDoc } from 'firebase/firestore';
-import { db, auth } from './firebase';
+import { auth } from './firebase';
+import { apiClient } from './api';
 import { toast } from '../utils/helpers';
 import { GAME_CONFIG } from '../constants/config';
 
@@ -78,12 +78,7 @@ const Notifications = {
       localStorage.setItem(NOTIFY_ENABLED_KEY, '1');
 
       if (auth.currentUser) {
-        await setDoc(doc(db, `users/${auth.currentUser.uid}/metadata`, 'fcm'), {
-          token,
-          enabled: true,
-          updatedAt: Date.now(),
-          platform: navigator.userAgent,
-        });
+        await apiClient.notifications.subscribe(token, navigator.userAgent);
       }
 
       toast('Сповіщення увімкнено!');
@@ -101,7 +96,7 @@ const Notifications = {
 
     if (auth.currentUser) {
       try {
-        await deleteDoc(doc(db, `users/${auth.currentUser.uid}/metadata`, 'fcm'));
+        await apiClient.notifications.unsubscribe();
       } catch (e) {
         console.error('FCM: Unsubscribe error', e);
       }
