@@ -148,7 +148,7 @@ const VerseForm = {
 			this.currentBookData = data;
 
 			this.currentBookData.chapters.forEach((ch: any) => {
-				const hasContent = ch.verses.some((v: any) => v.text && v.text.trim() !== '');
+				const hasContent = ch.verses.some((v: any) => this._hasText(v));
 				if (hasContent) {
 					const opt = document.createElement('option');
 					opt.value = ch.chapter.toString();

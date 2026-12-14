@@ -1,7 +1,7 @@
 import VersesDB from '../../core/database';
 import Stats from '../../core/stats';
 import UI from '../ui';
-import { $, cleanSnippet } from '../../utils/helpers';
+import { $, cleanSnippet, escapeHtml } from '../../utils/helpers';
 
 const TodayQueue = {
 	render(): string {
@@ -37,7 +37,11 @@ const TodayQueue = {
 			const offset = c * (1 - v.pct / 100);
 			const border = i ? ' style="border-top:1px solid var(--border-2, var(--border));"' : '';
 			const chipClass = v.isNew ? 'chip accent' : 'chip';
-			return `<button class="today-queue-item" data-verse-id="${v.id}" data-trans="${v.transKey}"${border}>
+			const safeId = escapeHtml(v.id);
+			const safeTrans = escapeHtml(v.transKey);
+			const safeRef = escapeHtml(v.ref);
+			const safeSnippet = escapeHtml(v.snippet);
+			return `<button class="today-queue-item" data-verse-id="${safeId}" data-trans="${safeTrans}"${border}>
 				<span class="today-ring-wrap">
 					<svg width="42" height="42" viewBox="0 0 42 42" style="transform:rotate(-90deg)">
 						<circle cx="21" cy="21" r="17.5" fill="none" stroke="var(--border)" stroke-width="3.5"/>
@@ -46,8 +50,8 @@ const TodayQueue = {
 					<span class="today-ring-num">${v.pct}</span>
 				</span>
 				<span class="today-queue-info">
-					<span class="today-queue-ref">${v.ref}</span>
-					<span class="today-queue-snippet serif">${v.snippet}</span>
+					<span class="today-queue-ref">${safeRef}</span>
+					<span class="today-queue-snippet serif">${safeSnippet}</span>
 				</span>
 				<span class="${chipClass}" style="font-size:11px; padding:4px 10px;">${v.isNew ? 'нове' : 'повторення'}</span>
 			</button>`;

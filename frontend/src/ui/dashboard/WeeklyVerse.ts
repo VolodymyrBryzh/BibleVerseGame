@@ -2,7 +2,7 @@ import VersesDB from '../../core/database';
 import VerseOfWeek from '../../core/verse-of-week';
 import UI from '../ui';
 import { TRANSLATIONS_META } from '../../constants/bibleData';
-import { $, formatVerseText } from '../../utils/helpers';
+import { $, escapeHtml, formatVerseText } from '../../utils/helpers';
 
 const WeeklyVerse = {
 	render(): string {
@@ -34,12 +34,12 @@ const WeeklyVerse = {
 		const transKeys = Object.keys(verse.translations);
 		const transKey = transKeys[0] || '';
 		const trans = verse.translations[transKey] || '';
-		const reference = VersesDB.getReference(verse);
-		const transName = TRANSLATIONS_META.find(t => t.key === transKey)?.name || transKey;
+		const reference = escapeHtml(VersesDB.getReference(verse));
+		const transName = escapeHtml(TRANSLATIONS_META.find(t => t.key === transKey)?.name || transKey);
 
 		// Build verse selector options
 		const options = allVerses.map(v =>
-			`<option value="${v.id}" ${v.id.toString() === verse!.id.toString() ? 'selected' : ''}>${VersesDB.getReference(v)}</option>`
+			`<option value="${escapeHtml(v.id.toString())}" ${v.id.toString() === verse!.id.toString() ? 'selected' : ''}>${escapeHtml(VersesDB.getReference(v))}</option>`
 		).join('');
 
 		container.innerHTML = `
@@ -71,7 +71,14 @@ const WeeklyVerse = {
 
 		const startBtn = $('btnVerseHeroStart');
 		if (startBtn) {
-			startBtn.addEventListener('click', () => UI.navigate('screenGame'));
+			startBtn.addEventListener('click', () => {
+				const filterTrans = $<HTMLSelectElement>('filterTranslation');
+				if (filterTrans && transKey) {
+					filterTrans.value = transKey;
+				}
+				UI.updateVerseFilter(verse!.id.toString());
+				UI.navigate('screenGame');
+			});
 		}
 	}
 };

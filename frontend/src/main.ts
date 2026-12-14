@@ -14,8 +14,10 @@ import VersesDB from './core/database';
 import Notifications from './core/notifications';
 // engine
 import Game from './engine/game';
+import { $ } from './utils/helpers';
 
 // Expose to window for inline HTML event handlers
+(window as any).$ = $;
 (window as any).UI = UI;
 (window as any).Manage = Manage;
 (window as any).AuthUI = AuthUI;

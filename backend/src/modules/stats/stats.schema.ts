@@ -5,10 +5,17 @@ export const recordAttemptSchema = z.object({
   verseId: z.string().trim().min(1).max(128),
   mode: z.enum(ALLOWED_GAME_MODES),
   translationKey: z.string().trim().min(1).max(20),
-  success: z.boolean(),
+  success: z.boolean().optional(),
   accuracy: z.number().min(0).max(1),
   duration: z.number().int().min(0).max(3600).default(0),
   tzOffsetMinutes: z.number().int().min(-720).max(840).optional(),
+  idempotencyKey: z
+    .string()
+    .trim()
+    .min(8)
+    .max(128)
+    .regex(/^[a-zA-Z0-9_-]+$/, 'Invalid idempotencyKey format')
+    .optional(),
 });
 
 export const listAttemptsQuerySchema = z.object({

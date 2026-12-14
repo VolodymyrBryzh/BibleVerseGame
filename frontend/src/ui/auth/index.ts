@@ -1,4 +1,11 @@
-import { signInWithPopup, signInWithRedirect, getRedirectResult, signInAnonymously, signOut } from 'firebase/auth';
+import {
+	signInWithPopup,
+	signInWithRedirect,
+	getRedirectResult,
+	signInAnonymously,
+	signOut,
+	linkWithPopup,
+} from 'firebase/auth';
 import { auth, googleProvider, onAuth } from '../../core/firebase';
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 import VersesDB from '../../core/database';
@@ -6,7 +13,7 @@ import Stats from '../../core/stats';
 import UI from '../ui';
 import Manage from '../manage/index';
 import Splash from './splash';
-import { $ } from '../../utils/helpers';
+import { $, escapeHtml } from '../../utils/helpers';
 
 const AuthUI = {
 	init(): void {
@@ -129,11 +136,15 @@ const AuthUI = {
 		const nameEl = $('userName');
 		const emailEl = $('userEmail');
 		const avatarEl = $('userAvatar');
+		const linkGoogleBtn = $('btnLinkGoogle');
 
 		if (nameEl) nameEl.textContent = user.displayName || 'Гість';
 		if (emailEl) emailEl.textContent = user.email || 'Анонімний вхід';
-		if (avatarEl && user.photoURL) {
-			avatarEl.innerHTML = `<img src="${user.photoURL}" style="width:80px; height:80px; border-radius:50%; border: 3px solid var(--accent-bg);">`;
+		if (linkGoogleBtn) {
+			linkGoogleBtn.style.display = user.isAnonymous ? 'flex' : 'none';
+		}
+		if (avatarEl && typeof user.photoURL === 'string' && /^https?:\/\//i.test(user.photoURL)) {
+			avatarEl.innerHTML = `<img src="${escapeHtml(user.photoURL)}" style="width:80px; height:80px; border-radius:50%; border: 3px solid var(--accent-bg);">`;
 		} else if (avatarEl) {
 			avatarEl.innerHTML = `<div class="user-avatar-placeholder"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>`;
 		}
@@ -141,9 +152,23 @@ const AuthUI = {
 
 	async login(): Promise<void> {
 		try {
+			if (auth.currentUser && auth.currentUser.isAnonymous) {
+				const linked = await linkWithPopup(auth.currentUser, googleProvider);
+				this.updateProfileUI(linked.user);
+				return;
+			}
 			await signInWithPopup(auth, googleProvider);
 		} catch (error: any) {
 			console.error('Login error:', error?.code, error?.message);
+			if (error?.code === 'auth/credential-already-in-use' || error?.code === 'auth/email-already-in-use') {
+				try {
+					await signInWithPopup(auth, googleProvider);
+					return;
+				} catch (fallbackErr: any) {
+					alert('Помилка входу: ' + (fallbackErr?.message || 'Спробуйте ще раз.'));
+					return;
+				}
+			}
 			if (error?.code === 'auth/popup-blocked' || error?.code === 'auth/cancelled-popup-request' || error?.code === 'auth/popup-closed-by-user') {
 				try {
 					await signInWithRedirect(auth, googleProvider);

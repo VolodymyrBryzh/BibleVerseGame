@@ -1,6 +1,6 @@
 import { auth } from '../../core/firebase';
 import UI from '../ui';
-import { $ } from '../../utils/helpers';
+import { $, escapeHtml } from '../../utils/helpers';
 
 const Splash = {
 	show(userName?: string): void {
@@ -26,7 +26,7 @@ const Splash = {
 		splash.innerHTML = `
 			<div class="splash-content">
 				<div class="splash-greeting">${greeting},</div>
-				<div class="splash-name">${firstName}</div>
+				<div class="splash-name">${escapeHtml(firstName)}</div>
 			</div>
 		`;
 		splash.classList.add('active');

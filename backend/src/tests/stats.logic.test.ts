@@ -5,6 +5,7 @@ import {
   calculateXpReward,
   diffDays,
   getDateStringForOffset,
+  resolveAttemptSuccess,
   resolveCurrentStreak,
   StreakState,
 } from '../modules/stats/stats.logic';
@@ -15,6 +16,19 @@ describe('stats.logic', () => {
     assert.equal(calculateXpReward('fill-gaps', true), 45);
     assert.equal(calculateXpReward('continue', true), 60);
     assert.equal(calculateXpReward('continue', false), 0);
+  });
+
+  it('derives authoritative success from accuracy and rejects spoofed success=true', () => {
+    assert.equal(resolveAttemptSuccess('word-order', 1), true);
+    assert.equal(resolveAttemptSuccess('word-order', 0.9), false);
+    assert.equal(resolveAttemptSuccess('fill-gaps', 0.8), true);
+    assert.equal(resolveAttemptSuccess('fill-gaps', 0.79), false);
+    assert.equal(resolveAttemptSuccess('continue', 0.85), true);
+
+    // Client sends success=true with low accuracy -> server awards 0 XP
+    assert.equal(calculateXpReward('word-order', true, 0.5), 0);
+    assert.equal(calculateXpReward('continue', true, 0.2), 0);
+    assert.equal(calculateXpReward('continue', false, 0.9), 60);
   });
 
   it('computes day differences accurately', () => {

@@ -25,6 +25,7 @@ syncRouter.get(
 
     res.status(200).json({
       verses: versesResult.items,
+      versesNextCursor: versesResult.nextCursor,
       stats: statsResult,
       verseOfWeek,
       notifications,

@@ -3,7 +3,7 @@ import Manage from './manage/index';
 import Theme from './theme';
 import StatsView from './stats/StatsView';
 import { TRANSLATIONS_META } from '../constants/bibleData';
-import { $ } from '../utils/helpers';
+import { $, escapeHtml } from '../utils/helpers';
 import Dashboard from './dashboard/index';
 import GameSetup from './game-setup/index';
 
@@ -66,14 +66,44 @@ const UI = {
 		const sel = $<HTMLSelectElement>('filterVerse');
 		if (!transSel || !sel) return;
 
-		const transKey = transSel.value;
+		const allVerses = VersesDB.getAll();
+		let transKey = transSel.value;
 		const targetId = selectedVerseId || sel.value;
 
+		// If a specific verse was requested and lacks the current translation, switch to its translation
+		if (selectedVerseId && selectedVerseId !== 'all') {
+			const targetVerse = VersesDB.getById(selectedVerseId);
+			if (targetVerse && !targetVerse.translations[transKey]) {
+				const firstTrans = Object.keys(targetVerse.translations)[0];
+				if (firstTrans) {
+					transKey = firstTrans;
+					transSel.value = firstTrans;
+				}
+			}
+		}
+
+		// If current translation has 0 verses in library, auto-switch to the first translation that has verses
+		if (allVerses.length > 0 && !allVerses.some(v => Boolean(v.translations[transKey]))) {
+			const availableTrans = TRANSLATIONS_META.find(t =>
+				allVerses.some(v => Boolean(v.translations[t.key]))
+			);
+			if (availableTrans) {
+				transKey = availableTrans.key;
+				transSel.value = availableTrans.key;
+			} else {
+				const fallbackKey = Object.keys(allVerses[0].translations)[0];
+				if (fallbackKey) {
+					transKey = fallbackKey;
+					transSel.value = fallbackKey;
+				}
+			}
+		}
+
 		let html = '<option value="all">Всі вірші (випадковий)</option>';
-		VersesDB.getAll()
+		allVerses
 			.filter(v => v.translations[transKey])
 			.forEach(v => {
-				html += `<option value="${v.id}">${VersesDB.getReference(v)}</option>`;
+				html += `<option value="${escapeHtml(v.id.toString())}">${escapeHtml(VersesDB.getReference(v))}</option>`;
 			});
 
 		sel.innerHTML = html;

@@ -2,7 +2,7 @@ import express from 'express';
 import compression from 'compression';
 import { requireAuth } from './middleware/auth';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
-import { standardRateLimiter } from './middleware/rateLimit';
+import { preAuthIpRateLimiter, standardRateLimiter } from './middleware/rateLimit';
 import {
   corsMiddleware,
   requestIdMiddleware,
@@ -31,14 +31,15 @@ export function createApp(): express.Express {
   app.use(securityHeaders);
   app.use(corsMiddleware);
   app.use(compression());
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '1mb' }));
   app.use(sanitizePayload);
 
   // Public health check (rate-limited by IP)
   app.use('/api/v1/health', standardRateLimiter, healthRouter);
 
-  // Protected API routes: require valid Firebase ID token + per-UID rate limiting
+  // Protected API routes: IP rate limit BEFORE Firebase token verification, then per-UID rate limit
   const apiV1 = express.Router();
+  apiV1.use(preAuthIpRateLimiter);
   apiV1.use(requireAuth);
   apiV1.use(standardRateLimiter);
 

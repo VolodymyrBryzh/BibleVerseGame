@@ -16,6 +16,7 @@ export const GAME_CONFIG = {
   TOAST_DURATION_MS: 2200,
   FREEZE_COOLDOWN_DAYS: 7,
   ACTIVITY_DAYS: 14,
+  MAX_BATCH_IMPORT: 200,
   STORAGE_KEYS: {
     XP: 'bvg_xp',
     STREAK: 'bvg_streak',
@@ -25,6 +26,8 @@ export const GAME_CONFIG = {
     NOTIFY_ENABLED: 'bvg_notifications_enabled',
     FCM_TOKEN: 'bvg_fcm_token',
     VERSE_OF_WEEK: 'bvg_verse_of_week',
-    GUEST_VERSES: 'guestVerses'
+    GUEST_VERSES: 'guestVerses',
+    PENDING_VERSES: 'bvg_pending_verses',
+    PENDING_ATTEMPTS: 'bvg_pending_attempts'
   }
 } as const;

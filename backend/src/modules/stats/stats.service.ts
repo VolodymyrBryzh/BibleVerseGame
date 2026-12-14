@@ -5,6 +5,7 @@ import {
   applySuccessfulAttemptToStreak,
   calculateXpReward,
   getDateStringForOffset,
+  resolveAttemptSuccess,
   resolveCurrentStreak,
   StatsMetadata,
 } from './stats.logic';
@@ -33,16 +34,21 @@ const DEFAULT_METADATA: StatsMetadata = {
   lastUpdated: 0,
 };
 
+const MAX_SUMMARY_ATTEMPTS = 1000;
+
 /**
- * Reads user stats metadata and attempts list.
+ * Reads user stats metadata and bounded recent attempts list (up to MAX_SUMMARY_ATTEMPTS).
  */
-export async function getStatsSummary(uid: string): Promise<{
+export async function getStatsSummary(
+  uid: string,
+  tzOffsetMinutes = 0
+): Promise<{
   metadata: StatsMetadata;
   attempts: AttemptRecord[];
 }> {
   const [metaSnap, attemptsSnap] = await Promise.all([
     statsMetaDoc(uid).get(),
-    statsCollection(uid).orderBy('ts', 'asc').get(),
+    statsCollection(uid).orderBy('ts', 'desc').limit(MAX_SUMMARY_ATTEMPTS).get(),
   ]);
 
   const rawMeta = metaSnap.exists ? (metaSnap.data() as Partial<StatsMetadata>) : {};
@@ -55,22 +61,25 @@ export async function getStatsSummary(uid: string): Promise<{
     lastUpdated: rawMeta.lastUpdated ?? 0,
   };
 
-  const today = getDateStringForOffset(Date.now());
+  const today = getDateStringForOffset(Date.now(), tzOffsetMinutes);
   metadata.streak = resolveCurrentStreak(metadata, today);
 
-  const attempts: AttemptRecord[] = attemptsSnap.docs.map((d) => {
-    const data = d.data() as Omit<AttemptRecord, 'id'>;
-    return {
-      id: d.id,
-      verseId: String(data.verseId),
-      mode: data.mode,
-      translationKey: data.translationKey,
-      success: Boolean(data.success),
-      accuracy: Number(data.accuracy ?? 0),
-      ts: Number(data.ts ?? 0),
-      duration: Number(data.duration ?? 0),
-    };
-  });
+  const attempts: AttemptRecord[] = attemptsSnap.docs
+    .slice()
+    .reverse()
+    .map((d) => {
+      const data = d.data() as Omit<AttemptRecord, 'id'>;
+      return {
+        id: d.id,
+        verseId: String(data.verseId),
+        mode: data.mode,
+        translationKey: data.translationKey,
+        success: Boolean(data.success),
+        accuracy: Number(data.accuracy ?? 0),
+        ts: Number(data.ts ?? 0),
+        duration: Number(data.duration ?? 0),
+      };
+    });
 
   return { metadata, attempts };
 }
@@ -114,7 +123,9 @@ export async function listAttempts(
 }
 
 /**
- * Atomically records a game attempt, awards authoritative XP, and updates streak metadata.
+ * Atomically records a game attempt, derives `success` and XP authoritatively
+ * from `mode` + `accuracy`, enforces idempotency when `idempotencyKey` is provided,
+ * and updates streak metadata.
  */
 export async function recordAttempt(
   uid: string,
@@ -126,28 +137,56 @@ export async function recordAttempt(
 }> {
   const now = Date.now();
   const today = getDateStringForOffset(now, input.tzOffsetMinutes ?? 0);
-  const xpEarned = calculateXpReward(input.mode, input.success);
+  const authoritativeSuccess = resolveAttemptSuccess(input.mode, input.accuracy);
+  const xpEarned = calculateXpReward(input.mode, authoritativeSuccess, input.accuracy);
 
-  const attemptRef = statsCollection(uid).doc();
+  const attemptRef = input.idempotencyKey
+    ? statsCollection(uid).doc(`idem_${input.idempotencyKey}`)
+    : statsCollection(uid).doc();
   const metaRef = statsMetaDoc(uid);
 
   const attemptPayload: Omit<AttemptRecord, 'id'> = {
     verseId: input.verseId,
     mode: input.mode,
     translationKey: input.translationKey,
-    success: input.success,
+    success: authoritativeSuccess,
     accuracy: input.accuracy,
     ts: now,
     duration: input.duration,
   };
 
-  const updatedMeta = await db.runTransaction(async (tx) => {
-    const metaSnap = await tx.get(metaRef);
+  const txResult = await db.runTransaction(async (tx) => {
+    const [metaSnap, existingAttemptSnap] = await Promise.all([
+      tx.get(metaRef),
+      tx.get(attemptRef),
+    ]);
+
     const current = metaSnap.exists
       ? { ...DEFAULT_METADATA, ...(metaSnap.data() as Partial<StatsMetadata>) }
       : { ...DEFAULT_METADATA };
 
-    const nextStreakState = input.success
+    if (existingAttemptSnap.exists) {
+      const existingData = existingAttemptSnap.data() as Omit<AttemptRecord, 'id'>;
+      return {
+        attempt: {
+          id: existingAttemptSnap.id,
+          verseId: String(existingData.verseId),
+          mode: existingData.mode,
+          translationKey: existingData.translationKey,
+          success: Boolean(existingData.success),
+          accuracy: Number(existingData.accuracy ?? 0),
+          ts: Number(existingData.ts ?? now),
+          duration: Number(existingData.duration ?? 0),
+        },
+        xpEarned: 0,
+        metadata: {
+          ...current,
+          streak: resolveCurrentStreak(current, today),
+        },
+      };
+    }
+
+    const nextStreakState = authoritativeSuccess
       ? applySuccessfulAttemptToStreak(current, today)
       : {
           streak: resolveCurrentStreak(current, today),
@@ -164,14 +203,14 @@ export async function recordAttempt(
 
     tx.set(attemptRef, attemptPayload);
     tx.set(metaRef, nextMeta, { merge: true });
-    return nextMeta;
+    return {
+      attempt: { id: attemptRef.id, ...attemptPayload },
+      xpEarned,
+      metadata: nextMeta,
+    };
   });
 
-  return {
-    attempt: { id: attemptRef.id, ...attemptPayload },
-    xpEarned,
-    metadata: updatedMeta,
-  };
+  return txResult;
 }
 
 /**

@@ -3,6 +3,7 @@ import { $ } from '../../utils/helpers';
 
 const GameSetup = {
 	init(): void {
+		if ($('screenGame')) return;
 		const html = `
 			<div class="container">
 				<div class="dash-section">

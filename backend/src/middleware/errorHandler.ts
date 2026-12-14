@@ -59,6 +59,23 @@ export function errorHandler(
     return;
   }
 
+  // Handle payload too large from express.json()
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    ((err as { type?: string }).type === 'entity.too.large' ||
+      (err as { status?: number }).status === 413)
+  ) {
+    res.status(413).json({
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body exceeds maximum allowed size (1MB)',
+        ...(requestId ? { requestId } : {}),
+      },
+    });
+    return;
+  }
+
   // Handle malformed JSON body from express.json()
   if (err instanceof SyntaxError && 'body' in err) {
     res.status(400).json({

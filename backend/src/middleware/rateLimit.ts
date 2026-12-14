@@ -11,6 +11,7 @@ export interface RateLimitOptions {
   windowMs: number;
   maxRequests: number;
   keyPrefix: string;
+  ipOnly?: boolean;
 }
 
 /**
@@ -34,7 +35,8 @@ export function createRateLimiter(options: RateLimitOptions) {
     const now = Date.now();
     pruneExpired(now);
 
-    const identity = req.user?.uid || req.ip || req.socket.remoteAddress || 'unknown';
+    const ipIdentity = req.ip || req.socket.remoteAddress || 'unknown';
+    const identity = options.ipOnly ? ipIdentity : req.user?.uid || ipIdentity;
     const key = `${options.keyPrefix}:${identity}`;
 
     let bucket = buckets.get(key);
@@ -67,6 +69,13 @@ export function createRateLimiter(options: RateLimitOptions) {
     next();
   };
 }
+
+export const preAuthIpRateLimiter = createRateLimiter({
+  windowMs: env.rateLimitWindowMs,
+  maxRequests: env.rateLimitMaxStandard * 2,
+  keyPrefix: 'preauth-ip',
+  ipOnly: true,
+});
 
 export const standardRateLimiter = createRateLimiter({
   windowMs: env.rateLimitWindowMs,

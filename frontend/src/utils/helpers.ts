@@ -75,13 +75,16 @@ export function $<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
 }
 
-/** Formats verse text to include red text spans and italic */
+/** Formats verse text safely: escapes all HTML and only renders whitelisted <r> and <i> tags */
 export function formatVerseText(text: string): string {
   if (!text) return '';
-  return text
-    .replace(/[Ⓐ-⓿①-⑳❶-➓@]/g, '')
-    .replace(/<r>(.*?)<\/r>/g, '<span class="red-text">$1</span>')
-    .replace(/<i>(.*?)<\/i>/g, '<i class="italic-text">$1</i>');
+  const withoutSupAndCircled = text
+    .replace(/<sup\b[^>]*>.*?<\/sup>/gi, '')
+    .replace(/[Ⓐ-⓿①-⑳❶-➓@]/g, '');
+  const escaped = escapeHtml(withoutSupAndCircled);
+  return escaped
+    .replace(/&lt;r&gt;(.*?)&lt;\/r&gt;/g, '<span class="red-text">$1</span>')
+    .replace(/&lt;i&gt;(.*?)&lt;\/i&gt;/g, '<i class="italic-text">$1</i>');
 }
 
 /** Prepares formatted text for tokenization by wrapping each word in its own tags */

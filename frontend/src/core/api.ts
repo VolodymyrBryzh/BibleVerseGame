@@ -44,6 +44,7 @@ export interface ApiVerseOfWeek {
 
 export interface BootstrapResponse {
 	verses: BibleVerse[];
+	versesNextCursor?: string | null;
 	stats: {
 		metadata: ApiStatsMetadata;
 		attempts: ApiAttempt[];
@@ -121,8 +122,10 @@ export const apiClient = {
 	},
 
 	verses: {
-		list(limit = 200): Promise<{ items: BibleVerse[]; nextCursor: string | null }> {
-			return request(`/verses?limit=${encodeURIComponent(limit)}`);
+		list(limit = 200, cursor?: string): Promise<{ items: BibleVerse[]; nextCursor: string | null }> {
+			const params = new URLSearchParams({ limit: String(limit) });
+			if (cursor) params.set('cursor', cursor);
+			return request(`/verses?${params.toString()}`);
 		},
 		create(verse: Omit<BibleVerse, 'id'>): Promise<{ item: BibleVerse }> {
 			return request('/verses', {
@@ -155,6 +158,7 @@ export const apiClient = {
 			accuracy: number;
 			duration: number;
 			tzOffsetMinutes: number;
+			idempotencyKey?: string;
 		}): Promise<{ attempt: ApiAttempt; xpEarned: number; metadata: ApiStatsMetadata }> {
 			return request('/stats/attempts', {
 				method: 'POST',

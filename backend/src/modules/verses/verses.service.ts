@@ -1,4 +1,4 @@
-import { db } from '../../config/firebase';
+import { admin, db } from '../../config/firebase';
 import { AppError } from '../../middleware/errorHandler';
 import { ListVersesQuery, VerseInput, VerseUpdate } from './verses.schema';
 
@@ -8,47 +8,100 @@ export interface VerseRecord extends VerseInput {
   updatedAt: number;
 }
 
-const versesCollection = (uid: string) => db.collection(`users/${uid}/verses`);
+export interface RawVerseSnapshot {
+  id: string;
+  data: Record<string, unknown>;
+  createTimeMs?: number;
+  updateTimeMs?: number;
+  ref?: FirebaseFirestore.DocumentReference;
+}
 
-function mapDocToVerse(doc: FirebaseFirestore.DocumentSnapshot): VerseRecord {
-  const data = doc.data() as Omit<VerseRecord, 'id'>;
-  return {
-    id: doc.id,
-    book: data.book,
-    chapter: data.chapter,
-    verse: data.verse,
-    ...(data.verseTo !== undefined ? { verseTo: data.verseTo } : {}),
-    tags: Array.isArray(data.tags) ? data.tags : [],
-    translations: data.translations || {},
-    createdAt: data.createdAt || 0,
-    updatedAt: data.updatedAt || 0,
-  };
+const versesCollection = (uid: string) => db.collection(`users/${uid}/verses`);
+const FIRESTORE_BATCH_LIMIT = 500;
+
+function isValidTimestamp(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val) && val > 0;
 }
 
 /**
- * Lists user verses with optional cursor pagination and in-memory search filtering.
+ * Maps a raw document snapshot to a VerseRecord and identifies whether legacy
+ * `createdAt` / `updatedAt` fields are missing and need a Firestore backfill.
  */
-export async function listVerses(
-  uid: string,
+export function normalizeVerseSnapshot(
+  snap: RawVerseSnapshot,
+  fallbackNowMs = Date.now()
+): {
+  record: VerseRecord;
+  needsBackfill: boolean;
+  backfillPayload: { createdAt: number; updatedAt: number };
+} {
+  const data = snap.data;
+  const hasCreatedAt = isValidTimestamp(data.createdAt);
+  const hasUpdatedAt = isValidTimestamp(data.updatedAt);
+
+  const createdAt = hasCreatedAt
+    ? (data.createdAt as number)
+    : isValidTimestamp(snap.createTimeMs)
+      ? snap.createTimeMs
+      : fallbackNowMs;
+
+  const updatedAt = hasUpdatedAt
+    ? (data.updatedAt as number)
+    : isValidTimestamp(snap.updateTimeMs)
+      ? snap.updateTimeMs
+      : createdAt;
+
+  const record: VerseRecord = {
+    id: snap.id,
+    book: typeof data.book === 'string' ? data.book : '',
+    chapter: Number(data.chapter ?? 1),
+    verse: Number(data.verse ?? 1),
+    ...(typeof data.verseTo === 'number' ? { verseTo: data.verseTo } : {}),
+    tags: Array.isArray(data.tags) ? (data.tags as string[]) : [],
+    translations:
+      data.translations && typeof data.translations === 'object'
+        ? (data.translations as Record<string, string>)
+        : {},
+    createdAt,
+    updatedAt,
+  };
+
+  return {
+    record,
+    needsBackfill: !hasCreatedAt || !hasUpdatedAt,
+    backfillPayload: { createdAt, updatedAt },
+  };
+}
+
+function mapDocToVerse(doc: FirebaseFirestore.DocumentSnapshot): VerseRecord {
+  return normalizeVerseSnapshot({
+    id: doc.id,
+    data: (doc.data() as Record<string, unknown>) || {},
+    createTimeMs: doc.createTime?.toMillis(),
+    updateTimeMs: doc.updateTime?.toMillis(),
+    ref: doc.ref,
+  }).record;
+}
+
+/**
+ * Deterministic sorting (newest first, tie-broken by document ID) and
+ * search + cursor pagination over normalized verse records.
+ */
+export function filterSortAndPaginateVerses(
+  records: VerseRecord[],
   query: ListVersesQuery
-): Promise<{ items: VerseRecord[]; nextCursor: string | null }> {
-  let ref: FirebaseFirestore.Query = versesCollection(uid)
-    .orderBy('createdAt', 'desc')
-    .limit(query.limit);
-
-  if (query.cursor) {
-    const cursorDoc = await versesCollection(uid).doc(query.cursor).get();
-    if (cursorDoc.exists) {
-      ref = ref.startAfter(cursorDoc);
+): { items: VerseRecord[]; nextCursor: string | null } {
+  const sorted = [...records].sort((a, b) => {
+    if (b.createdAt !== a.createdAt) {
+      return b.createdAt - a.createdAt;
     }
-  }
+    return a.id.localeCompare(b.id);
+  });
 
-  const snapshot = await ref.get();
-  let items = snapshot.docs.map(mapDocToVerse);
-
+  let filtered = sorted;
   if (query.search) {
     const needle = query.search.toLowerCase();
-    items = items.filter(
+    filtered = sorted.filter(
       (v) =>
         v.book.toLowerCase().includes(needle) ||
         v.tags.some((t) => t.toLowerCase().includes(needle)) ||
@@ -56,10 +109,89 @@ export async function listVerses(
     );
   }
 
-  const lastDoc = snapshot.docs[snapshot.docs.length - 1];
-  const nextCursor = snapshot.docs.length === query.limit && lastDoc ? lastDoc.id : null;
+  let startIndex = 0;
+  if (query.cursor) {
+    const cursorIdx = filtered.findIndex((v) => v.id === query.cursor);
+    if (cursorIdx !== -1) {
+      startIndex = cursorIdx + 1;
+    }
+  }
+
+  const items = filtered.slice(startIndex, startIndex + query.limit);
+  const hasMore = startIndex + query.limit < filtered.length;
+  const lastItem = items[items.length - 1];
+  const nextCursor = hasMore && lastItem ? lastItem.id : null;
 
   return { items, nextCursor };
+}
+
+/**
+ * Backfills missing `createdAt`/`updatedAt` timestamps on legacy documents in batches.
+ */
+async function backfillLegacyTimestamps(
+  patches: Array<{
+    ref: FirebaseFirestore.DocumentReference;
+    payload: { createdAt: number; updatedAt: number };
+  }>
+): Promise<void> {
+  for (let i = 0; i < patches.length; i += FIRESTORE_BATCH_LIMIT) {
+    const chunk = patches.slice(i, i + FIRESTORE_BATCH_LIMIT);
+    const batch = db.batch();
+    for (const item of chunk) {
+      batch.set(item.ref, item.payload, { merge: true });
+    }
+    await batch.commit();
+  }
+}
+
+/**
+ * Lists user verses without relying on Firestore `.orderBy('createdAt')` so legacy
+ * verses lacking `createdAt` are never excluded, and automatically backfills any
+ * missing timestamps in Firestore.
+ */
+export async function listVerses(
+  uid: string,
+  query: ListVersesQuery
+): Promise<{ items: VerseRecord[]; nextCursor: string | null }> {
+  const snapshot = await versesCollection(uid).get();
+  const fallbackBaseMs = Date.now();
+
+  const records: VerseRecord[] = [];
+  const legacyPatches: Array<{
+    ref: FirebaseFirestore.DocumentReference;
+    payload: { createdAt: number; updatedAt: number };
+  }> = [];
+
+  snapshot.docs.forEach((doc, idx) => {
+    const normalized = normalizeVerseSnapshot(
+      {
+        id: doc.id,
+        data: (doc.data() as Record<string, unknown>) || {},
+        createTimeMs: doc.createTime?.toMillis(),
+        updateTimeMs: doc.updateTime?.toMillis(),
+        ref: doc.ref,
+      },
+      fallbackBaseMs - idx
+    );
+
+    records.push(normalized.record);
+    if (normalized.needsBackfill) {
+      legacyPatches.push({
+        ref: doc.ref,
+        payload: normalized.backfillPayload,
+      });
+    }
+  });
+
+  if (legacyPatches.length > 0) {
+    try {
+      await backfillLegacyTimestamps(legacyPatches);
+    } catch (err) {
+      console.warn('[verses.service] Failed to backfill legacy timestamps:', err);
+    }
+  }
+
+  return filterSortAndPaginateVerses(records, query);
 }
 
 /**
@@ -145,7 +277,8 @@ export async function updateVerse(
   if (patch.chapter !== undefined) updatePayload.chapter = patch.chapter;
   if (patch.verse !== undefined) updatePayload.verse = patch.verse;
   if (patch.verseTo !== undefined) {
-    updatePayload.verseTo = patch.verseTo === null ? undefined : patch.verseTo;
+    updatePayload.verseTo =
+      patch.verseTo === null ? admin.firestore.FieldValue.delete() : patch.verseTo;
   }
   if (patch.tags !== undefined) updatePayload.tags = patch.tags;
   if (patch.translations !== undefined) updatePayload.translations = patch.translations;

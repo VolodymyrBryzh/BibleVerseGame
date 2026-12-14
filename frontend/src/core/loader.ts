@@ -1,4 +1,4 @@
-import VersesDB, { db } from './database';
+import VersesDB from './database';
 import { BibleVerse } from '../constants/bibleData';
 import { toast } from '../utils/helpers';
 
@@ -60,10 +60,7 @@ const BibleLoader = {
     });
 
     try {
-      // Use bulkPut to avoid duplicates and update existing ones
-      await db.verses.bulkPut(versesToStore);
-      await VersesDB.refreshCache();
-      return versesToStore.length;
+      return await VersesDB.importParsedVerses(versesToStore);
     } catch (err) {
       console.error('Failed to load book', err);
       throw err;

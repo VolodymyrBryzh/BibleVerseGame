@@ -20,6 +20,7 @@ const Game = {
   _gapData: [] as string[],
   _fullText: '',
   _startTime: 0,
+  _isChecking: false,
   _hintState: createHintState() as HintState,
 
   elements: {
@@ -52,6 +53,7 @@ const Game = {
     this.currentTranslation = transKey;
     this.currentMode = mode;
     this._startTime = Date.now();
+    this._isChecking = false;
     this._hintState = createHintState();
 
     const rawText = VersesDB.getTranslationText(verse, transKey);
@@ -98,7 +100,13 @@ const Game = {
     }
 
     boundKeyHandler = (e: KeyboardEvent) => {
+      const gamePlayScreen = $('screenGamePlay');
+      if (!gamePlayScreen || !gamePlayScreen.classList.contains('active')) {
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        if (this._isChecking) return;
         const isFinished = Boolean(this.elements.result?.innerHTML);
         if (isFinished) this.start();
         else this.check();
@@ -115,6 +123,8 @@ const Game = {
   },
 
   check(): void {
+    if (this._isChecking || Boolean(this.elements.result?.innerHTML)) return;
+
     let result: { accuracy: number; success: boolean };
 
     if (this.currentMode === 'word-order') {
@@ -132,17 +142,33 @@ const Game = {
   },
 
   async _recordAndShow(success: boolean, accuracy: number, correctText?: string): Promise<void> {
+    if (this._isChecking) return;
+    this._isChecking = true;
+
     const duration = Math.round((Date.now() - this._startTime) / 1000);
-    let xpEarned = 0;
+    const optimisticXp =
+      success && this.currentMode ? XP.getReward(this.currentMode) : 0;
+
+    // Show feedback immediately without blocking on network latency
+    this._showResult(success, accuracy, correctText, optimisticXp);
 
     if (this.currentVerse && this.currentTranslation && this.currentMode) {
       try {
-        xpEarned = await Stats.record(this.currentVerse.id, this.currentMode, this.currentTranslation, success, accuracy, duration);
+        await Stats.record(
+          this.currentVerse.id,
+          this.currentMode,
+          this.currentTranslation,
+          success,
+          accuracy,
+          duration
+        );
+        const xpEl = $('xpCount');
+        if (xpEl) xpEl.textContent = XP.getTotal().toString();
       } catch (e) {
         console.error('Stats record failed:', e);
       }
     }
-    this._showResult(success, accuracy, correctText, xpEarned);
+    this._isChecking = false;
   },
 
   _showResult(success: boolean, accuracy: number, correctText?: string, xpEarned?: number): void {
@@ -190,6 +216,7 @@ const Game = {
     const rawText = VersesDB.getTranslationText(this.currentVerse, this.currentTranslation);
     const text = prepareFormattedText(rawText);
     this._startTime = Date.now();
+    this._isChecking = false;
     this._hintState = createHintState();
     if (this.elements.result) this.elements.result.innerHTML = '';
     if (this.elements.actions) this.elements.actions.innerHTML = '';

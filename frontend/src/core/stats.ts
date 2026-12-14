@@ -27,6 +27,39 @@ export function getLocalDateString(date: Date = new Date()): string {
 
 const ONE_DAY_MS = 86_400_000;
 
+interface PendingAttemptItem {
+  id: string;
+  verseId: string;
+  mode: string;
+  translationKey: string;
+  success: boolean;
+  accuracy: number;
+  ts: number;
+  duration: number;
+  tzOffsetMinutes: number;
+}
+
+function loadPendingAttempts(): PendingAttemptItem[] {
+  const raw = localStorage.getItem(GAME_CONFIG.STORAGE_KEYS.PENDING_ATTEMPTS);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PendingAttemptItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingAttempts(items: PendingAttemptItem[]): void {
+  if (items.length === 0) {
+    localStorage.removeItem(GAME_CONFIG.STORAGE_KEYS.PENDING_ATTEMPTS);
+  } else {
+    localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.PENDING_ATTEMPTS, JSON.stringify(items));
+  }
+}
+
+let statsOnlineListenerBound = false;
+
 const Stats = {
   _attempts: [] as Attempt[],
   _streak: 0,
@@ -35,6 +68,20 @@ const Stats = {
   _lastFreezeDate: '',
 
   async init(): Promise<void> {
+    if (!statsOnlineListenerBound && typeof window !== 'undefined') {
+      statsOnlineListenerBound = true;
+      window.addEventListener('online', () => {
+        if (auth.currentUser) {
+          this.syncFromBackend()
+            .then(() => this.refreshCache())
+            .then(() => {
+              if ((window as any).Dashboard) (window as any).Dashboard.render();
+            })
+            .catch(e => console.warn('Stats: Online resync failed', e));
+        }
+      });
+    }
+
     this._streak = parseInt(localStorage.getItem(GAME_CONFIG.STORAGE_KEYS.STREAK) || '0', 10);
     this._bestStreak = parseInt(localStorage.getItem(GAME_CONFIG.STORAGE_KEYS.BEST_STREAK) || '0', 10);
     this._lastActiveDate = localStorage.getItem(GAME_CONFIG.STORAGE_KEYS.LAST_ACTIVE_DATE) || '';
@@ -53,10 +100,53 @@ const Stats = {
     }
   },
 
+  /**
+   * Sends queued offline attempts to the backend in chronological order.
+   * Returns the number of attempts flushed.
+   */
+  async flushPendingAttempts(): Promise<number> {
+    if (!auth.currentUser) return 0;
+    const pending = loadPendingAttempts();
+    if (pending.length === 0) return 0;
+
+    let flushed = 0;
+    const remaining: PendingAttemptItem[] = [];
+
+    for (let i = 0; i < pending.length; i++) {
+      const item = pending[i];
+      try {
+        const res = await apiClient.stats.recordAttempt({
+          verseId: item.verseId,
+          mode: item.mode,
+          translationKey: item.translationKey,
+          success: item.success,
+          accuracy: item.accuracy,
+          duration: item.duration,
+          tzOffsetMinutes: item.tzOffsetMinutes,
+          idempotencyKey: item.id,
+        });
+
+        await db.stats.delete(item.id);
+        await db.stats.put(res.attempt);
+        flushed++;
+      } catch (err) {
+        console.warn('Stats: Failed to flush pending attempt, keeping in outbox', err);
+        remaining.push(...pending.slice(i));
+        break;
+      }
+    }
+
+    savePendingAttempts(remaining);
+    return flushed;
+  },
+
   async syncFromBackend(): Promise<void> {
     if (!auth.currentUser) return;
-    const data = await apiClient.bootstrap();
+
+    const flushedCount = await this.flushPendingAttempts();
+    const data = await apiClient.bootstrap(flushedCount > 0);
     const { metadata, attempts } = data.stats;
+    const remainingPending = loadPendingAttempts();
 
     this._streak = metadata.streak || 0;
     this._bestStreak = metadata.bestStreak || 0;
@@ -67,12 +157,24 @@ const Stats = {
     localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.BEST_STREAK, this._bestStreak.toString());
     localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.LAST_ACTIVE_DATE, this._lastActiveDate);
     localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.LAST_FREEZE_DATE, this._lastFreezeDate);
-    XP.setTotal(metadata.xp || 0);
 
-    await db.stats.clear();
-    if (attempts.length > 0) {
-      await db.stats.bulkAdd(attempts);
-    }
+    const pendingXp = remainingPending.reduce(
+      (sum, item) => sum + (item.success ? XP.getReward(item.mode) : 0),
+      0
+    );
+    XP.setTotal((metadata.xp || 0) + pendingXp);
+
+    await db.transaction('rw', db.stats, async () => {
+      await db.stats.clear();
+      if (attempts.length > 0) {
+        await db.stats.bulkPut(attempts);
+      }
+      if (remainingPending.length > 0) {
+        await db.stats.bulkPut(
+          remainingPending.map(({ tzOffsetMinutes: _tz, ...attempt }) => attempt)
+        );
+      }
+    });
   },
 
   async refreshCache(): Promise<void> {
@@ -156,6 +258,8 @@ const Stats = {
       duration: duration || 0,
     };
 
+    const idempotencyKey = `att_${attempt.ts}_${Math.random().toString(36).slice(2, 10)}`;
+
     if (auth.currentUser) {
       try {
         const res = await apiClient.stats.recordAttempt({
@@ -166,6 +270,7 @@ const Stats = {
           accuracy,
           duration: attempt.duration || 0,
           tzOffsetMinutes: new Date().getTimezoneOffset(),
+          idempotencyKey,
         });
 
         await db.stats.put(res.attempt);
@@ -182,7 +287,30 @@ const Stats = {
         await this.refreshCache();
         return res.xpEarned;
       } catch (e: any) {
-        console.warn('Backend stats sync failed, saving locally:', e?.message);
+        console.warn('Backend stats sync failed, queuing in outbox & saving locally:', e?.message);
+        const localId = idempotencyKey;
+        const localAttempt: Attempt = { ...attempt, id: localId };
+        await db.stats.put(localAttempt);
+
+        const pending = loadPendingAttempts();
+        pending.push({
+          id: localId,
+          verseId: attempt.verseId,
+          mode,
+          translationKey,
+          success,
+          accuracy,
+          ts: attempt.ts,
+          duration: attempt.duration || 0,
+          tzOffsetMinutes: new Date().getTimezoneOffset(),
+        });
+        savePendingAttempts(pending);
+
+        if (success) this._updateDailyStreak();
+        localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.STREAK, this._streak.toString());
+        localStorage.setItem(GAME_CONFIG.STORAGE_KEYS.BEST_STREAK, this._bestStreak.toString());
+        await this.refreshCache();
+        return success ? XP.award(mode) : 0;
       }
     }
 

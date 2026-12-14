@@ -95,9 +95,23 @@ export function applySuccessfulAttemptToStreak(
 }
 
 /**
- * Authoritative server-side XP reward calculation.
+ * Authoritative server-side check of whether an attempt's accuracy meets
+ * the passing threshold for its game mode.
  */
-export function calculateXpReward(mode: string, success: boolean): number {
-  if (!success) return 0;
+export function resolveAttemptSuccess(mode: string, accuracy: number): boolean {
+  if (!Number.isFinite(accuracy)) return false;
+  if (mode === 'word-order') {
+    return accuracy >= 1;
+  }
+  return accuracy >= GAME_RULES.PASSING_ACCURACY;
+}
+
+/**
+ * Authoritative server-side XP reward calculation.
+ * When `accuracy` is provided, `success` is derived authoritatively from `mode` and `accuracy`.
+ */
+export function calculateXpReward(mode: string, success: boolean, accuracy?: number): number {
+  const passed = accuracy !== undefined ? resolveAttemptSuccess(mode, accuracy) : success;
+  if (!passed) return 0;
   return GAME_RULES.XP_REWARDS[mode] ?? GAME_RULES.DEFAULT_XP_REWARD;
 }

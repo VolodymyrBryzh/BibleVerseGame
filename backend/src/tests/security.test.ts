@@ -81,10 +81,12 @@ describe('API security and middleware', () => {
     assert.ok(res.headers['x-ratelimit-limit']);
   });
 
-  it('rejects unauthenticated requests to protected routes with 401', async () => {
+  it('rejects unauthenticated requests to protected routes with 401 and pre-auth IP rate-limit headers', async () => {
     const res = await invokeApp(app, 'GET', '/api/v1/verses');
     assert.equal(res.status, 401);
     assert.equal((res.body as { error: { code: string } }).error.code, 'UNAUTHORIZED');
+    assert.ok(res.headers['x-ratelimit-limit']);
+    assert.ok(res.headers['x-ratelimit-remaining']);
   });
 
   it('rejects malformed Bearer tokens with 401', async () => {
