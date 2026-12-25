@@ -1,6 +1,6 @@
-import { getMessaging, getToken, onMessage } from 'firebase/messaging';
+import { getMessaging, getToken, deleteToken, onMessage } from 'firebase/messaging';
 import { getApp } from 'firebase/app';
-import { auth, getMessagingServiceWorkerUrl } from './firebase';
+import { auth, getMessagingServiceWorkerUrl, onAuth } from './firebase';
 import { apiClient } from './api';
 import { toast } from '../utils/helpers';
 import { GAME_CONFIG } from '../constants/config';
@@ -28,10 +28,26 @@ const Notifications = {
     if (!msg) return;
 
     onMessage(msg, (payload) => {
-      const title = payload.notification?.title || 'Слово Живе';
-      const body = payload.notification?.body || '';
+      const title = payload.notification?.title || payload.data?.title || 'Слово Живе';
+      const body = payload.notification?.body || payload.data?.body || '';
       toast(`${title}: ${body}`);
     });
+
+    // Re-sync the stored FCM token with the backend after login/startup
+    // (e.g. if a previous subscribe request failed due to a network/CORS error).
+    onAuth((user) => {
+      if (!user) return;
+      const token = localStorage.getItem(VAPID_KEY_STORAGE);
+      if (!this.isEnabled() || !token) return;
+      apiClient.notifications.subscribe(token, navigator.userAgent).catch((e) => {
+        console.error('FCM: Failed to sync subscription', e);
+      });
+    });
+
+    // Clear stale enabled flag when notification permission was revoked/reset.
+    if (localStorage.getItem(NOTIFY_ENABLED_KEY) === '1' && !this.isEnabled()) {
+      localStorage.setItem(NOTIFY_ENABLED_KEY, '0');
+    }
   },
 
   isSupported(): boolean {
@@ -39,7 +55,12 @@ const Notifications = {
   },
 
   isEnabled(): boolean {
-    return localStorage.getItem(NOTIFY_ENABLED_KEY) === '1';
+    return (
+      localStorage.getItem(NOTIFY_ENABLED_KEY) === '1' &&
+      this.isSupported() &&
+      Notification.permission === 'granted' &&
+      Boolean(localStorage.getItem(VAPID_KEY_STORAGE))
+    );
   },
 
   getPermissionState(): string {
@@ -69,7 +90,11 @@ const Notifications = {
         return false;
       }
 
-      const registration = await navigator.serviceWorker.register(getMessagingServiceWorkerUrl());
+      await navigator.serviceWorker.register(getMessagingServiceWorkerUrl(), {
+        updateViaCache: 'none',
+      });
+      // Ensure the worker is active before requesting the FCM token.
+      const registration = await navigator.serviceWorker.ready;
 
       const token = await getToken(msg, {
         vapidKey: VAPID_PUBLIC_KEY,
@@ -81,17 +106,21 @@ const Notifications = {
         return false;
       }
 
-      localStorage.setItem(VAPID_KEY_STORAGE, token);
-      localStorage.setItem(NOTIFY_ENABLED_KEY, '1');
-
+      // Only report success once the backend has stored the token, otherwise
+      // the toggle would show "enabled" while scheduled reminders skip the user.
       if (auth.currentUser) {
         await apiClient.notifications.subscribe(token, navigator.userAgent);
       }
+
+      localStorage.setItem(VAPID_KEY_STORAGE, token);
+      localStorage.setItem(NOTIFY_ENABLED_KEY, '1');
 
       toast('Сповіщення увімкнено!');
       return true;
     } catch (e) {
       console.error('FCM: Subscribe error', e);
+      localStorage.removeItem(VAPID_KEY_STORAGE);
+      localStorage.setItem(NOTIFY_ENABLED_KEY, '0');
       toast('Помилка при підключенні сповіщень');
       return false;
     }
@@ -100,6 +129,13 @@ const Notifications = {
   async unsubscribe(): Promise<void> {
     localStorage.removeItem(VAPID_KEY_STORAGE);
     localStorage.setItem(NOTIFY_ENABLED_KEY, '0');
+
+    try {
+      const msg = getMessagingInstance();
+      if (msg) await deleteToken(msg);
+    } catch (e) {
+      console.error('FCM: deleteToken error', e);
+    }
 
     if (auth.currentUser) {
       try {

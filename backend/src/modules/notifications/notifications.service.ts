@@ -68,6 +68,9 @@ export async function sendDailyReminders(): Promise<{ sent: number; pruned: numb
       body: 'Час вивчити вірш дня! 📖',
     },
     data: { url: '/' },
+    webpush: {
+      fcmOptions: { link: '/' },
+    },
   };
 
   let sent = 0;

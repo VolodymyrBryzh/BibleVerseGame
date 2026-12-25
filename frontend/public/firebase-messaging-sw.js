@@ -15,20 +15,35 @@ const hasConfig = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
 );
 
+// Activate updated worker immediately instead of waiting for all tabs to close.
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
 if (hasConfig) {
-  importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js');
-  importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
+  importScripts('https://www.gstatic.com/firebasejs/12.12.1/firebase-app-compat.js');
+  importScripts('https://www.gstatic.com/firebasejs/12.12.1/firebase-messaging-compat.js');
 
   firebase.initializeApp(firebaseConfig);
   const messaging = firebase.messaging();
 
   messaging.onBackgroundMessage((payload) => {
-    const { title, body, icon } = payload.notification || {};
-    self.registration.showNotification(title || 'Слово Живе', {
-      body: body || 'Час вивчити вірш дня!',
-      icon: icon || '/icon-192.png',
+    // Messages with a `notification` payload are displayed automatically by FCM.
+    // Showing another notification here would produce duplicates on Chrome.
+    if (payload.notification) return;
+
+    const title = payload.data?.title || 'Слово Живе';
+    const body = payload.data?.body || 'Час вивчити вірш дня!';
+    const url = payload.data?.url || '/';
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
       badge: '/icon-192.png',
-      data: { url: '/' },
+      data: { url },
     });
   });
 } else {
@@ -39,13 +54,13 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = event.notification.data?.url || '/';
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
         if (client.url.includes(self.location.origin) && 'focus' in client) {
           return client.focus();
         }
       }
-      return clients.openWindow(url);
+      return self.clients.openWindow(url);
     })
   );
 });

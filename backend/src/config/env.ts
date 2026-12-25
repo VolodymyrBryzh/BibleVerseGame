@@ -7,6 +7,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'https://bible-verse-game-seven.web.app',
   'https://bible-verse-game-seven.firebaseapp.com',
+  'https://bible-verse-game-seven.vercel.app',
 ];
 
 function parseAllowedOrigins(raw: string | undefined): string[] {

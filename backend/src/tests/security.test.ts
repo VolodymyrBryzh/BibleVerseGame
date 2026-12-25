@@ -81,6 +81,25 @@ describe('API security and middleware', () => {
     assert.ok(res.headers['x-ratelimit-limit']);
   });
 
+  it('allows CORS preflight from the Vercel production origin and blocks unknown origins', async () => {
+    const allowedOrigin = 'https://bible-verse-game-seven.vercel.app';
+    const allowed = await invokeApp(app, 'OPTIONS', '/api/v1/sync/bootstrap', {
+      origin: allowedOrigin,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'authorization,content-type',
+    });
+    assert.equal(allowed.status, 204);
+    assert.equal(allowed.headers['access-control-allow-origin'], allowedOrigin);
+
+    const blocked = await invokeApp(app, 'OPTIONS', '/api/v1/sync/bootstrap', {
+      origin: 'https://evil.example',
+      'access-control-request-method': 'POST',
+    });
+    assert.equal(blocked.status, 403);
+    assert.equal((blocked.body as { error: { code: string } }).error.code, 'CORS_FORBIDDEN');
+    assert.equal(blocked.headers['access-control-allow-origin'], undefined);
+  });
+
   it('rejects unauthenticated requests to protected routes with 401 and pre-auth IP rate-limit headers', async () => {
     const res = await invokeApp(app, 'GET', '/api/v1/verses');
     assert.equal(res.status, 401);
