@@ -12,6 +12,7 @@ import Stats from './core/stats';
 import XP from './core/xp';
 import VersesDB from './core/database';
 import Notifications from './core/notifications';
+import { getMessagingServiceWorkerUrl } from './core/firebase';
 // engine
 import Game from './engine/game';
 import { $ } from './utils/helpers';
@@ -48,7 +49,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 	// Register service worker for PWA support
 	if ('serviceWorker' in navigator) {
-		navigator.serviceWorker.register('/firebase-messaging-sw.js')
+		navigator.serviceWorker.register(getMessagingServiceWorkerUrl())
 			.catch(err => console.error('PWA ServiceWorker registration failed', err));
 	}
 });
