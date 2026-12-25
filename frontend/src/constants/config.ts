@@ -24,6 +24,7 @@ export const GAME_CONFIG = {
     LAST_ACTIVE_DATE: 'bvg_last_active_date',
     LAST_FREEZE_DATE: 'bvg_last_freeze_date',
     NOTIFY_ENABLED: 'bvg_notifications_enabled',
+    NOTIFY_TIME: 'bvg_notify_time',
     FCM_TOKEN: 'bvg_fcm_token',
     VERSE_OF_WEEK: 'bvg_verse_of_week',
     GUEST_VERSES: 'guestVerses',

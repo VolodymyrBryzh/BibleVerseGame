@@ -50,7 +50,12 @@ export interface BootstrapResponse {
 		attempts: ApiAttempt[];
 	};
 	verseOfWeek: ApiVerseOfWeek | null;
-	notifications: { enabled: boolean; updatedAt?: number };
+	notifications: {
+		enabled: boolean;
+		updatedAt?: number;
+		reminderTime?: string;
+		timeZone?: string;
+	};
 }
 
 async function request<T>(path: string, init: RequestInit = {}, retryOnAuth = true): Promise<T> {
@@ -185,13 +190,28 @@ export const apiClient = {
 	},
 
 	notifications: {
-		status(): Promise<{ enabled: boolean; updatedAt?: number }> {
+		status(): Promise<{
+			enabled: boolean;
+			updatedAt?: number;
+			reminderTime?: string;
+			timeZone?: string;
+		}> {
 			return request('/notifications/status');
 		},
-		subscribe(token: string, platform: string): Promise<{ enabled: boolean; updatedAt?: number }> {
+		subscribe(
+			token: string,
+			platform: string,
+			reminderTime?: string,
+			timeZone?: string
+		): Promise<{
+			enabled: boolean;
+			updatedAt?: number;
+			reminderTime?: string;
+			timeZone?: string;
+		}> {
 			return request('/notifications/subscribe', {
 				method: 'POST',
-				body: JSON.stringify({ token, platform }),
+				body: JSON.stringify({ token, platform, reminderTime, timeZone }),
 			});
 		},
 		unsubscribe(): Promise<{ enabled: boolean }> {

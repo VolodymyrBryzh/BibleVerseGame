@@ -20,9 +20,15 @@ export const api = onRequest(
 );
 
 /**
- * Scheduled Cloud Function for daily verse reminders at 09:00 UTC.
+ * Runs every 15 minutes and sends each user's daily reminder at their chosen
+ * local time (stored as reminderTime + IANA timeZone per subscription).
  */
-export const dailyReminder = onSchedule('every day 09:00', async () => {
-  const result = await sendDailyReminders();
-  console.log('dailyReminder completed:', result);
-});
+export const dailyReminder = onSchedule(
+  { schedule: '*/15 * * * *', timeZone: 'UTC' },
+  async () => {
+    const result = await sendDailyReminders();
+    if (result.sent > 0 || result.pruned > 0) {
+      console.log('dailyReminder completed:', result);
+    }
+  }
+);

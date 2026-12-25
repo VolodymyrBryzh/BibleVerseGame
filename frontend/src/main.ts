@@ -39,12 +39,37 @@ document.addEventListener('DOMContentLoaded', () => {
 	Notifications.init();
 
 	const notifyToggle = document.getElementById('notifyToggle') as HTMLInputElement;
+	const notifyTime = document.getElementById('notifyTime') as HTMLInputElement | null;
+	const notifyTimeHint = document.getElementById('notifyTimeHint');
+
+	const syncNotifyControls = () => {
+		if (notifyTime) {
+			notifyTime.value = Notifications.getReminderTime();
+			notifyTime.disabled = !Notifications.isEnabled();
+		}
+		if (notifyTimeHint) {
+			notifyTimeHint.textContent = `Ваш локальний час (${Notifications.getLocalTimeZone()})`;
+		}
+	};
+
 	if (notifyToggle) {
 		notifyToggle.checked = Notifications.isEnabled();
 		notifyToggle.addEventListener('change', async () => {
 			await Notifications.toggle();
 			notifyToggle.checked = Notifications.isEnabled();
+			syncNotifyControls();
 		});
+	}
+
+	if (notifyTime) {
+		syncNotifyControls();
+		notifyTime.addEventListener('change', async () => {
+			const saved = await Notifications.setReminderTime(notifyTime.value);
+			if (!saved) notifyTime.value = Notifications.getReminderTime();
+			syncNotifyControls();
+		});
+	} else {
+		syncNotifyControls();
 	}
 
 	// Register service worker for PWA support

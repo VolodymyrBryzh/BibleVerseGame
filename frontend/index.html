@@ -223,6 +223,13 @@
 						<span class="toggle-slider"></span>
 					</label>
 				</div>
+				<div style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px;">
+					<div>
+						<p style="font-size:0.95rem; margin:0;">Час нагадування</p>
+						<p id="notifyTimeHint" style="font-size:0.8rem; color:var(--text-muted); margin:4px 0 0;">За вашим локальним часом</p>
+					</div>
+					<input type="time" id="notifyTime" step="900" value="09:00" class="notify-time" aria-label="Час щоденного нагадування">
+				</div>
 			</div>
 
 			<div class="card">

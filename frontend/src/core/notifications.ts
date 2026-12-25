@@ -7,7 +7,10 @@ import { GAME_CONFIG } from '../constants/config';
 
 const VAPID_KEY_STORAGE = GAME_CONFIG.STORAGE_KEYS.FCM_TOKEN;
 const NOTIFY_ENABLED_KEY = GAME_CONFIG.STORAGE_KEYS.NOTIFY_ENABLED;
+const NOTIFY_TIME_KEY = GAME_CONFIG.STORAGE_KEYS.NOTIFY_TIME;
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
+const DEFAULT_REMINDER_TIME = '09:00';
+const REMINDER_TIME_RE = /^([01]\d|2[0-3]):(00|15|30|45)$/;
 
 let messaging: ReturnType<typeof getMessaging> | null = null;
 
@@ -22,6 +25,21 @@ function getMessagingInstance() {
   return messaging;
 }
 
+function getLocalTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+function syncReminderTimeInput(time?: string): void {
+  const input = document.getElementById('notifyTime') as HTMLInputElement | null;
+  if (input) {
+    input.value = time || localStorage.getItem(NOTIFY_TIME_KEY) || DEFAULT_REMINDER_TIME;
+  }
+}
+
 const Notifications = {
   async init(): Promise<void> {
     const msg = getMessagingInstance();
@@ -33,15 +51,34 @@ const Notifications = {
       toast(`${title}: ${body}`);
     });
 
-    // Re-sync the stored FCM token with the backend after login/startup
-    // (e.g. if a previous subscribe request failed due to a network/CORS error).
-    onAuth((user) => {
+    // Load the saved reminder time from the server and re-sync the stored FCM
+    // token (e.g. if a previous subscribe request failed due to network/CORS).
+    onAuth(async (user) => {
       if (!user) return;
+
+      try {
+        const status = await apiClient.notifications.status();
+        if (status.reminderTime && REMINDER_TIME_RE.test(status.reminderTime)) {
+          localStorage.setItem(NOTIFY_TIME_KEY, status.reminderTime);
+          syncReminderTimeInput(status.reminderTime);
+        }
+      } catch (e) {
+        console.error('FCM: Failed to load notification settings', e);
+      }
+
       const token = localStorage.getItem(VAPID_KEY_STORAGE);
       if (!this.isEnabled() || !token) return;
-      apiClient.notifications.subscribe(token, navigator.userAgent).catch((e) => {
+
+      try {
+        await apiClient.notifications.subscribe(
+          token,
+          navigator.userAgent,
+          this.getReminderTime(),
+          getLocalTimeZone()
+        );
+      } catch (e) {
         console.error('FCM: Failed to sync subscription', e);
-      });
+      }
     });
 
     // Clear stale enabled flag when notification permission was revoked/reset.
@@ -66,6 +103,49 @@ const Notifications = {
   getPermissionState(): string {
     if (!this.isSupported()) return 'unsupported';
     return Notification.permission;
+  },
+
+  getLocalTimeZone(): string {
+    return getLocalTimeZone();
+  },
+
+  getReminderTime(): string {
+    const saved = localStorage.getItem(NOTIFY_TIME_KEY);
+    return saved && REMINDER_TIME_RE.test(saved) ? saved : DEFAULT_REMINDER_TIME;
+  },
+
+  async setReminderTime(time: string): Promise<boolean> {
+    if (!REMINDER_TIME_RE.test(time)) {
+      toast('Оберіть час із кроком 15 хвилин');
+      return false;
+    }
+
+    const previous = this.getReminderTime();
+    if (time === previous) return true;
+
+    localStorage.setItem(NOTIFY_TIME_KEY, time);
+
+    if (this.isEnabled() && auth.currentUser) {
+      const token = localStorage.getItem(VAPID_KEY_STORAGE);
+      if (token) {
+        try {
+          await apiClient.notifications.subscribe(
+            token,
+            navigator.userAgent,
+            time,
+            getLocalTimeZone()
+          );
+        } catch (e) {
+          console.error('FCM: Failed to update reminder time', e);
+          localStorage.setItem(NOTIFY_TIME_KEY, previous);
+          toast('Не вдалося зберегти час нагадування');
+          return false;
+        }
+      }
+    }
+
+    toast(`Час нагадування: ${time}`);
+    return true;
   },
 
   async subscribe(): Promise<boolean> {
@@ -109,7 +189,12 @@ const Notifications = {
       // Only report success once the backend has stored the token, otherwise
       // the toggle would show "enabled" while scheduled reminders skip the user.
       if (auth.currentUser) {
-        await apiClient.notifications.subscribe(token, navigator.userAgent);
+        await apiClient.notifications.subscribe(
+          token,
+          navigator.userAgent,
+          this.getReminderTime(),
+          getLocalTimeZone()
+        );
       }
 
       localStorage.setItem(VAPID_KEY_STORAGE, token);

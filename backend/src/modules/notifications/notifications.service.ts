@@ -1,9 +1,16 @@
 import { db, messaging } from '../../config/firebase';
 import { SubscribeNotificationsInput } from './notifications.schema';
+import {
+  DEFAULT_REMINDER_TIME,
+  DEFAULT_TIME_ZONE,
+  isReminderDue,
+} from './notifications.time';
 
 export interface NotificationSettings {
   enabled: boolean;
   updatedAt?: number;
+  reminderTime?: string;
+  timeZone?: string;
 }
 
 const fcmDoc = (uid: string) => db.doc(`users/${uid}/metadata/fcm`);
@@ -17,6 +24,9 @@ export async function getStatus(uid: string): Promise<NotificationSettings> {
   return {
     enabled: Boolean(data?.enabled && data?.token),
     updatedAt: data?.updatedAt,
+    reminderTime:
+      typeof data?.reminderTime === 'string' ? data.reminderTime : DEFAULT_REMINDER_TIME,
+    timeZone: typeof data?.timeZone === 'string' ? data.timeZone : DEFAULT_TIME_ZONE,
   };
 }
 
@@ -25,13 +35,27 @@ export async function subscribe(
   input: SubscribeNotificationsInput
 ): Promise<NotificationSettings> {
   const updatedAt = Date.now();
-  await fcmDoc(uid).set({
-    token: input.token,
-    enabled: true,
-    updatedAt,
-    platform: input.platform || 'web',
-  });
-  return { enabled: true, updatedAt };
+  const snap = await fcmDoc(uid).get();
+  const existing = snap.exists ? snap.data() : undefined;
+  const reminderTime =
+    input.reminderTime ||
+    (typeof existing?.reminderTime === 'string' ? existing.reminderTime : DEFAULT_REMINDER_TIME);
+  const timeZone =
+    input.timeZone ||
+    (typeof existing?.timeZone === 'string' ? existing.timeZone : DEFAULT_TIME_ZONE);
+
+  await fcmDoc(uid).set(
+    {
+      token: input.token,
+      enabled: true,
+      updatedAt,
+      platform: input.platform || 'web',
+      reminderTime,
+      timeZone,
+    },
+    { merge: true }
+  );
+  return { enabled: true, updatedAt, reminderTime, timeZone };
 }
 
 export async function unsubscribe(uid: string): Promise<NotificationSettings> {
@@ -39,25 +63,46 @@ export async function unsubscribe(uid: string): Promise<NotificationSettings> {
   return { enabled: false };
 }
 
+interface DueSubscription {
+  ref: FirebaseFirestore.DocumentReference;
+  localDate: string;
+}
+
 /**
- * Scheduled job: sends daily reminder notifications to all subscribed users
- * and prunes invalid/unregistered FCM tokens in batches.
+ * Scheduled job (runs every 15 minutes): sends daily reminders to users whose
+ * local time matches their chosen reminderTime, and prunes invalid FCM tokens.
  */
-export async function sendDailyReminders(): Promise<{ sent: number; pruned: number }> {
+export async function sendDailyReminders(
+  now: Date = new Date()
+): Promise<{ sent: number; pruned: number }> {
   const snapshot = await db
     .collectionGroup('metadata')
     .where('enabled', '==', true)
     .get();
 
-  const tokenRefs = new Map<string, FirebaseFirestore.DocumentReference>();
+  const tokenEntries = new Map<string, DueSubscription[]>();
+
   snapshot.forEach((doc) => {
-    const token = doc.data()?.token;
-    if (doc.id === 'fcm' && typeof token === 'string' && token.length > 0) {
-      tokenRefs.set(token, doc.ref);
-    }
+    if (doc.id !== 'fcm') return;
+    const data = doc.data();
+    const token = data?.token;
+    if (typeof token !== 'string' || token.length === 0) return;
+
+    const reminderTime =
+      typeof data?.reminderTime === 'string' ? data.reminderTime : DEFAULT_REMINDER_TIME;
+    const timeZone =
+      typeof data?.timeZone === 'string' ? data.timeZone : DEFAULT_TIME_ZONE;
+    const due = isReminderDue(reminderTime, timeZone, now);
+
+    if (!due.due || !due.localDate) return;
+    if (data?.lastSentDate === due.localDate) return;
+
+    const entries = tokenEntries.get(token) || [];
+    entries.push({ ref: doc.ref, localDate: due.localDate });
+    tokenEntries.set(token, entries);
   });
 
-  const tokens = Array.from(tokenRefs.keys());
+  const tokens = Array.from(tokenEntries.keys());
   if (tokens.length === 0) {
     return { sent: 0, pruned: 0 };
   }
@@ -74,7 +119,8 @@ export async function sendDailyReminders(): Promise<{ sent: number; pruned: numb
   };
 
   let sent = 0;
-  const invalidRefs: FirebaseFirestore.DocumentReference[] = [];
+  const invalidRefs = new Map<string, FirebaseFirestore.DocumentReference>();
+  const lastSentUpdates: DueSubscription[] = [];
   const batchSize = 500;
 
   for (let i = 0; i < tokens.length; i += batchSize) {
@@ -85,8 +131,11 @@ export async function sendDailyReminders(): Promise<{ sent: number; pruned: numb
     });
 
     response.responses.forEach((resp, idx) => {
+      const token = batchTokens[idx];
+      const entries = tokenEntries.get(token) || [];
       if (resp.success) {
         sent += 1;
+        lastSentUpdates.push(...entries);
         return;
       }
       const code = resp.error?.code;
@@ -94,21 +143,30 @@ export async function sendDailyReminders(): Promise<{ sent: number; pruned: numb
         code === 'messaging/invalid-registration-token' ||
         code === 'messaging/registration-token-not-registered'
       ) {
-        const ref = tokenRefs.get(batchTokens[idx]);
-        if (ref) invalidRefs.push(ref);
+        for (const entry of entries) {
+          invalidRefs.set(entry.ref.path, entry.ref);
+        }
       }
     });
   }
 
-  // Delete stale tokens in batches of 500 instead of N+1 collectionGroup queries
-  for (let i = 0; i < invalidRefs.length; i += batchSize) {
+  // Record the local date sent so the same user is not notified again today.
+  for (let i = 0; i < lastSentUpdates.length; i += batchSize) {
     const batch = db.batch();
-    const chunk = invalidRefs.slice(i, i + batchSize);
-    for (const ref of chunk) {
+    for (const entry of lastSentUpdates.slice(i, i + batchSize)) {
+      batch.update(entry.ref, { lastSentDate: entry.localDate });
+    }
+    await batch.commit();
+  }
+
+  const staleRefs = Array.from(invalidRefs.values());
+  for (let i = 0; i < staleRefs.length; i += batchSize) {
+    const batch = db.batch();
+    for (const ref of staleRefs.slice(i, i + batchSize)) {
       batch.delete(ref);
     }
     await batch.commit();
   }
 
-  return { sent, pruned: invalidRefs.length };
+  return { sent, pruned: staleRefs.length };
 }
