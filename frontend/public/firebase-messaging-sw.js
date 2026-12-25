@@ -1,39 +1,26 @@
-// Firebase config is passed via query string when the service worker is registered
-// (see frontend/src/core/firebase.ts → getMessagingServiceWorkerUrl).
-// This keeps keys out of source; values come from VITE_FIREBASE_* env vars at build time.
-const params = new URL(self.location.href).searchParams;
-const firebaseConfig = {
-  apiKey: params.get('apiKey'),
-  authDomain: params.get('authDomain'),
-  projectId: params.get('projectId'),
-  storageBucket: params.get('storageBucket'),
-  messagingSenderId: params.get('messagingSenderId'),
-  appId: params.get('appId'),
-};
+importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js');
+importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 
-const hasConfig = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
-);
+firebase.initializeApp({
+  apiKey: "AIzaSyBmBLtbarrkDb7DyP2cEey1xfc6-Rh8XQk",
+  authDomain: "bible-verse-game-seven.firebaseapp.com",
+  projectId: "bible-verse-game-seven",
+  storageBucket: "bible-verse-game-seven.firebasestorage.app",
+  messagingSenderId: "881993495113",
+  appId: "1:881993495113:web:20b5adb36e103dfa37c598",
+});
 
-if (hasConfig) {
-  importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js');
-  importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
+const messaging = firebase.messaging();
 
-  firebase.initializeApp(firebaseConfig);
-  const messaging = firebase.messaging();
-
-  messaging.onBackgroundMessage((payload) => {
-    const { title, body, icon } = payload.notification || {};
-    self.registration.showNotification(title || 'Слово Живе', {
-      body: body || 'Час вивчити вірш дня!',
-      icon: icon || '/icon-192.png',
-      badge: '/icon-192.png',
-      data: { url: '/' },
-    });
+messaging.onBackgroundMessage((payload) => {
+  const { title, body, icon } = payload.notification || {};
+  self.registration.showNotification(title || 'Слово Живе', {
+    body: body || 'Час вивчити вірш дня!',
+    icon: icon || '/icon-192.png',
+    badge: '/icon-192.png',
+    data: { url: '/' },
   });
-} else {
-  console.warn('FCM: Firebase config is missing in service worker URL; background messaging disabled');
-}
+});
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

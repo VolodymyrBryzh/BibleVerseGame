@@ -1,13 +1,12 @@
 import { getMessaging, getToken, onMessage } from 'firebase/messaging';
 import { getApp } from 'firebase/app';
-import { auth, getMessagingServiceWorkerUrl } from './firebase';
+import { auth } from './firebase';
 import { apiClient } from './api';
 import { toast } from '../utils/helpers';
 import { GAME_CONFIG } from '../constants/config';
 
 const VAPID_KEY_STORAGE = GAME_CONFIG.STORAGE_KEYS.FCM_TOKEN;
 const NOTIFY_ENABLED_KEY = GAME_CONFIG.STORAGE_KEYS.NOTIFY_ENABLED;
-const VAPID_PUBLIC_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
 
 let messaging: ReturnType<typeof getMessaging> | null = null;
 
@@ -63,16 +62,10 @@ const Notifications = {
       const msg = getMessagingInstance();
       if (!msg) return false;
 
-      if (!VAPID_PUBLIC_KEY) {
-        console.error('FCM: VITE_FIREBASE_VAPID_KEY is not configured');
-        toast('Сповіщення не налаштовані');
-        return false;
-      }
-
-      const registration = await navigator.serviceWorker.register(getMessagingServiceWorkerUrl());
+      const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js');
 
       const token = await getToken(msg, {
-        vapidKey: VAPID_PUBLIC_KEY,
+        vapidKey: 'BMzP6SO5XwEnBTSNKvlbpUqtY5bKv7BWxn2PFGmiFr2yB90_Ho3jffqHtc4XcWEmlOOpYaSs41U6rDhtcpk1Ig4',
         serviceWorkerRegistration: registration,
       });
 
