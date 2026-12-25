@@ -74,7 +74,7 @@ interface DueSubscription {
  */
 export async function sendDailyReminders(
   now: Date = new Date()
-): Promise<{ sent: number; pruned: number }> {
+): Promise<{ due: number; sent: number; pruned: number; failed: number }> {
   const snapshot = await db
     .collectionGroup('metadata')
     .where('enabled', '==', true)
@@ -104,7 +104,7 @@ export async function sendDailyReminders(
 
   const tokens = Array.from(tokenEntries.keys());
   if (tokens.length === 0) {
-    return { sent: 0, pruned: 0 };
+    return { due: 0, sent: 0, pruned: 0, failed: 0 };
   }
 
   const message = {
@@ -119,6 +119,7 @@ export async function sendDailyReminders(
   };
 
   let sent = 0;
+  let failed = 0;
   const invalidRefs = new Map<string, FirebaseFirestore.DocumentReference>();
   const lastSentUpdates: DueSubscription[] = [];
   const batchSize = 500;
@@ -138,6 +139,7 @@ export async function sendDailyReminders(
         lastSentUpdates.push(...entries);
         return;
       }
+      failed += 1;
       const code = resp.error?.code;
       if (
         code === 'messaging/invalid-registration-token' ||
@@ -168,5 +170,5 @@ export async function sendDailyReminders(
     await batch.commit();
   }
 
-  return { sent, pruned: staleRefs.length };
+  return { due: tokens.length, sent, pruned: staleRefs.length, failed };
 }

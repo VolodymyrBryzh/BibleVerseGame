@@ -27,7 +27,7 @@ export const dailyReminder = onSchedule(
   { schedule: '*/15 * * * *', timeZone: 'UTC' },
   async () => {
     const result = await sendDailyReminders();
-    if (result.sent > 0 || result.pruned > 0) {
+    if (result.due > 0 || result.sent > 0 || result.pruned > 0) {
       console.log('dailyReminder completed:', result);
     }
   }
