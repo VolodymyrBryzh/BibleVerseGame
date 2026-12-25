@@ -2034,5 +2034,4 @@ select {
 }
 
 .notify-time { width: auto; min-width: 112px; padding: 10px 12px; }
-.notify-time:disabled { opacity: 0.45; cursor: not-allowed; }
 

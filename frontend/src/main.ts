@@ -45,7 +45,6 @@ document.addEventListener('DOMContentLoaded', () => {
 	const syncNotifyControls = () => {
 		if (notifyTime) {
 			notifyTime.value = Notifications.getReminderTime();
-			notifyTime.disabled = !Notifications.isEnabled();
 		}
 		if (notifyTimeHint) {
 			notifyTimeHint.textContent = `Ваш локальний час (${Notifications.getLocalTimeZone()})`;
