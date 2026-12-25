@@ -3,6 +3,7 @@ import { getApp } from 'firebase/app';
 import { auth, getMessagingServiceWorkerUrl, onAuth } from './firebase';
 import { apiClient } from './api';
 import { toast } from '../utils/helpers';
+import { canonicalTimeZone } from '../utils/timezone';
 import { GAME_CONFIG } from '../constants/config';
 
 const VAPID_KEY_STORAGE = GAME_CONFIG.STORAGE_KEYS.FCM_TOKEN;
@@ -27,7 +28,7 @@ function getMessagingInstance() {
 
 function getLocalTimeZone(): string {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    return canonicalTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
   } catch {
     return 'UTC';
   }
