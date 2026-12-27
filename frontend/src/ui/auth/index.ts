@@ -1,10 +1,11 @@
 import {
 	signInWithPopup,
 	signInWithRedirect,
+	linkWithPopup,
+	linkWithRedirect,
 	getRedirectResult,
 	signInAnonymously,
 	signOut,
-	linkWithPopup,
 } from 'firebase/auth';
 import { auth, googleProvider, onAuth } from '../../core/firebase';
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -14,6 +15,43 @@ import UI from '../ui';
 import Manage from '../manage/index';
 import Splash from './splash';
 import { $, escapeHtml } from '../../utils/helpers';
+import { getInAppBrowserName } from '../../utils/browser';
+
+const REDIRECT_INTENT_KEY = 'bvg_auth_redirect_intent';
+const REDIRECT_INTENT_TTL_MS = 10 * 60 * 1000;
+const POPUP_FALLBACK_CODES = new Set([
+	'auth/popup-blocked',
+	'auth/cancelled-popup-request',
+	'auth/popup-closed-by-user',
+	'auth/operation-not-supported-in-this-environment',
+]);
+
+function setRedirectIntent(): void {
+	try {
+		sessionStorage.setItem(REDIRECT_INTENT_KEY, String(Date.now()));
+	} catch {
+		// Storage may be blocked; the redirect result handler still handles errors.
+	}
+}
+
+function readRedirectIntent(): number | null {
+	try {
+		const raw = sessionStorage.getItem(REDIRECT_INTENT_KEY);
+		if (!raw) return null;
+		const timestamp = Number(raw);
+		return Number.isFinite(timestamp) ? timestamp : null;
+	} catch {
+		return null;
+	}
+}
+
+function clearRedirectIntent(): void {
+	try {
+		sessionStorage.removeItem(REDIRECT_INTENT_KEY);
+	} catch {
+		// Ignore storage access errors during cleanup.
+	}
+}
 
 const AuthUI = {
 	init(): void {
@@ -102,14 +140,27 @@ const AuthUI = {
 		}
 	},
 
-	_handleRedirectResult(): void {
-		getRedirectResult(auth).then((result) => {
+	async _handleRedirectResult(): Promise<void> {
+		const intentTimestamp = readRedirectIntent();
+		const hadRedirectIntent = intentTimestamp !== null && Date.now() - intentTimestamp < REDIRECT_INTENT_TTL_MS;
+		try {
+			const result = await getRedirectResult(auth);
+			clearRedirectIntent();
 			if (result?.user) {
 				console.log('Logged in via redirect:', result.user.email);
+				return;
 			}
-		}).catch(e => {
-			console.error('Redirect result error:', e.code, e.message);
-		});
+			if (hadRedirectIntent) {
+				alert(
+					'Вхід через Google не завершився: браузер заблокував потрібне сховище або cookie. ' +
+					'Відкрийте сайт у звичайному браузері (Safari, Chrome, Edge) і спробуйте ще раз.'
+				);
+			}
+		} catch (e: any) {
+			clearRedirectIntent();
+			console.error('Redirect result error:', e?.code, e?.message);
+			alert(this._describeAuthError(e));
+		}
 	},
 
 	_listenAuth(): void {
@@ -151,36 +202,100 @@ const AuthUI = {
 	},
 
 	async login(): Promise<void> {
+		const currentUser = auth.currentUser;
+		const isLinking = !!currentUser?.isAnonymous;
 		try {
-			if (auth.currentUser && auth.currentUser.isAnonymous) {
-				const linked = await linkWithPopup(auth.currentUser, googleProvider);
+			if (isLinking && currentUser) {
+				const linked = await linkWithPopup(currentUser, googleProvider);
 				this.updateProfileUI(linked.user);
 				return;
 			}
 			await signInWithPopup(auth, googleProvider);
 		} catch (error: any) {
-			console.error('Login error:', error?.code, error?.message);
-			if (error?.code === 'auth/credential-already-in-use' || error?.code === 'auth/email-already-in-use') {
-				try {
-					await signInWithPopup(auth, googleProvider);
-					return;
-				} catch (fallbackErr: any) {
-					alert('Помилка входу: ' + (fallbackErr?.message || 'Спробуйте ще раз.'));
-					return;
-				}
+			await this._handleLoginError(error, isLinking);
+		}
+	},
+
+	async _handleLoginError(error: any, wasLinking: boolean): Promise<void> {
+		console.error('Login error:', error?.code, error?.message);
+		const code = error?.code as string | undefined;
+
+		if (wasLinking && (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use')) {
+			try {
+				await signInWithPopup(auth, googleProvider);
+				return;
+			} catch (fallbackErr: any) {
+				await this._handleLoginError(fallbackErr, false);
+				return;
 			}
-			if (error?.code === 'auth/popup-blocked' || error?.code === 'auth/cancelled-popup-request' || error?.code === 'auth/popup-closed-by-user') {
-				try {
+		}
+
+		if (code && POPUP_FALLBACK_CODES.has(code)) {
+			const inAppBrowser = getInAppBrowserName();
+			if (inAppBrowser) {
+				alert(this._inAppBrowserMessage(inAppBrowser));
+				return;
+			}
+
+			setRedirectIntent();
+			try {
+				if (wasLinking && auth.currentUser?.isAnonymous) {
+					await linkWithRedirect(auth.currentUser, googleProvider);
+				} else {
 					await signInWithRedirect(auth, googleProvider);
-				} catch (redirectError: any) {
-					console.error('Redirect failed', redirectError);
-					alert('Помилка редиректу: ' + (redirectError?.message || 'невідома помилка'));
 				}
-			} else if (error?.code === 'auth/unauthorized-domain') {
-				alert('Помилка: цей домен не авторизований у Firebase.');
-			} else {
-				alert('Помилка входу: ' + (error?.message || 'Спробуйте ще раз.'));
+			} catch (redirectError: any) {
+				clearRedirectIntent();
+				console.error('Redirect failed', redirectError);
+				alert(this._describeAuthError(redirectError, wasLinking));
 			}
+			return;
+		}
+
+		alert(this._describeAuthError(error, wasLinking));
+	},
+
+	_inAppBrowserMessage(browserName: string): string {
+		return (
+			`Вхід через Google не працює у вбудованому браузері ${browserName}. ` +
+			'Відкрийте сайт у Safari, Chrome або Edge: натисніть меню браузера (⋯) → «Відкрити в браузері».'
+		);
+	},
+
+	_describeAuthError(error: any, wasLinking = false): string {
+		const code = error?.code as string | undefined;
+		const prefix = wasLinking ? "Не вдалося прив'язати Google-акаунт. " : '';
+		switch (code) {
+			case 'auth/unauthorized-domain':
+				return (
+					`${prefix}Цей домен (${window.location.hostname}) не авторизований у Firebase. ` +
+					'Відкрийте офіційний сайт: https://bible-verse-game-seven.vercel.app'
+				);
+			case 'auth/operation-not-supported-in-this-environment':
+			case 'auth/disallowed-useragent':
+				return (
+					`${prefix}Цей браузер або вбудований переглядач не підтримує вхід через Google. ` +
+					'Відкрийте сайт у Safari, Chrome або Edge.'
+				);
+			case 'auth/web-storage-unsupported':
+				return (
+					`${prefix}Браузер блокує локальне сховище або cookie, потрібні для входу через Google. ` +
+					'Відкрийте сайт у звичайному браузері або вимкніть блокування сторонніх cookies для цього сайту.'
+				);
+			case 'auth/network-request-failed':
+				return `${prefix}Немає з’єднання з Google. Перевірте інтернет і спробуйте ще раз.`;
+			case 'auth/popup-blocked':
+				return (
+					`${prefix}Браузер заблокував вікно входу Google. ` +
+					'Дозвольте спливаючі вікна для цього сайту або відкрийте сайт у Safari, Chrome чи Edge.'
+				);
+			case 'auth/popup-closed-by-user':
+			case 'auth/cancelled-popup-request':
+				return `${prefix}Вхід через Google скасовано.`;
+			case 'auth/too-many-requests':
+				return `${prefix}Забагато спроб входу. Спробуйте пізніше.`;
+			default:
+				return `${prefix}Помилка входу через Google: ${error?.message || 'спробуйте ще раз.'}`;
 		}
 	},
 

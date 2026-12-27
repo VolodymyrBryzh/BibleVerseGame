@@ -6,13 +6,29 @@ import {
 	User,
 	setPersistence,
 	indexedDBLocalPersistence,
+	browserLocalPersistence,
 } from 'firebase/auth';
 
 const env = import.meta.env;
 
+// Hosts where the Firebase Auth handler is served same-origin (Vercel rewrite or
+// Firebase Hosting). Using the same host as authDomain avoids losing redirect
+// state in browsers that partition/block third-party storage.
+const SAME_ORIGIN_AUTH_HOSTS = new Set([
+	'bible-verse-game-seven.vercel.app',
+	'bible-verse-game-seven.web.app',
+	'bible-verse-game-seven.firebaseapp.com',
+]);
+
+function resolveAuthDomain(configuredDomain: string | undefined): string | undefined {
+	if (typeof window === 'undefined') return configuredDomain;
+	const hostname = window.location.hostname.toLowerCase();
+	return SAME_ORIGIN_AUTH_HOSTS.has(hostname) ? hostname : configuredDomain;
+}
+
 export const firebaseConfig: FirebaseOptions = {
 	apiKey: env.VITE_FIREBASE_API_KEY,
-	authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
+	authDomain: resolveAuthDomain(env.VITE_FIREBASE_AUTH_DOMAIN),
 	projectId: env.VITE_FIREBASE_PROJECT_ID,
 	storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
 	messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
@@ -40,7 +56,14 @@ if (missingFirebaseEnv.length > 0) {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-setPersistence(auth, indexedDBLocalPersistence);
+void setPersistence(auth, indexedDBLocalPersistence).catch(async (error) => {
+	console.warn('IndexedDB auth persistence unavailable, falling back to localStorage', error);
+	try {
+		await setPersistence(auth, browserLocalPersistence);
+	} catch (fallbackError) {
+		console.warn('Local auth persistence unavailable', fallbackError);
+	}
+});
 export const googleProvider = new GoogleAuthProvider();
 
 export const onAuth = (callback: (user: User | null) => void) => {
