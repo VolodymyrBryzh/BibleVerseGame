@@ -1,4 +1,5 @@
 import './style.css';
+import './glass.css';
 // ui
 import AuthUI from './ui/auth/index';
 import UI from './ui/ui';

@@ -42,7 +42,7 @@ const Theme = {
 
 	renderSwitcher(): string {
 		return Object.entries(MODES).map(([mode, t]) => `
-			<button class="theme-option ${mode === this.currentMode ? 'active' : ''}" data-theme-mode="${mode}" onclick="Theme.setMode('${mode}')">
+			<button class="theme-option ${mode === this.currentMode ? 'active' : ''}" data-theme-choice="${mode}" onclick="Theme.setMode('${mode}')">
 				<div class="theme-option-preview" style="background:${t.preview}; border:1px solid var(--border);"></div>
 				<div class="theme-option-name">${t.name}</div>
 				<div class="theme-option-desc">${t.desc}</div>
@@ -53,7 +53,7 @@ const Theme = {
 	updateSwitcherUI(): void {
 		document.querySelectorAll('.theme-option').forEach(el => {
 			const btn = el as HTMLElement;
-			btn.classList.toggle('active', btn.dataset.themeMode === this.currentMode);
+			btn.classList.toggle('active', btn.dataset.themeChoice === this.currentMode);
 		});
 	}
 };

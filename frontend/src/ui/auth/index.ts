@@ -102,10 +102,10 @@ const AuthUI = {
 					<h1 class="auth-title">Слово Живе</h1>
 					<p class="auth-subtitle">Вивчай Святе Письмо. По одному віршу за раз — і Слово залишиться в тобі.</p>
 					<div class="auth-buttons">
-						<button id="btnGoogleLogin" class="btn btn-primary btn-block" style="display:flex; align-items:center; justify-content:center; gap:12px; padding:16px; position:relative; z-index:100;">
+						<button id="btnGoogleLogin" class="btn btn-primary btn-block auth-google-btn">
 							<img src="/img/googleLogo.svg" width="20" height="20" alt="Google"> Увійти через Google
 						</button>
-						<button id="btnGuestLogin" class="btn btn-block" style="padding:16px; background: transparent; border: 1.5px solid var(--border); color: var(--text-muted); position:relative; z-index:100;">
+						<button id="btnGuestLogin" class="btn btn-block auth-guest-btn">
 							Продовжити як гість
 						</button>
 					</div>

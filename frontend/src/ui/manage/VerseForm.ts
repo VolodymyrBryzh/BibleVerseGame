@@ -235,7 +235,7 @@ const VerseForm = {
 
 		container.innerHTML = `
 			<div class="translation-preview-block" style="margin-bottom: 16px;">
-				<div id="previewTransMain" class="verse-preview-text" style="padding: 16px; background: var(--bg-selected); border-radius: var(--radius-sm); border: 2px solid var(--accent-light); min-height: 60px; color: var(--text); line-height: 1.6; font-size: 1.1rem;">
+				<div id="previewTransMain" class="verse-preview-text">
 					<span style="color: var(--text-muted); font-style: italic; font-size: 0.95rem;">Оберіть книгу та вірш...</span>
 				</div>
 			</div>
