@@ -107,13 +107,27 @@ export async function sendDailyReminders(
     return { due: 0, sent: 0, pruned: 0, failed: 0 };
   }
 
+  const title = 'Слово Живе';
+  const body = 'Час вивчити вірш дня! 📖';
+  // A stable tag makes the browser replace an existing reminder instead of
+  // stacking a second one if FCM/Chrome delivers the same push twice (FCM is
+  // at-least-once and can redeliver a message the device did not acknowledge).
+  const tag = 'daily-reminder';
   const message = {
     notification: {
-      title: 'Слово Живе',
-      body: 'Час вивчити вірш дня! 📖',
+      title,
+      body,
     },
-    data: { url: '/' },
+    data: { url: '/', tag },
     webpush: {
+      notification: {
+        title,
+        body,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+        tag,
+        renotify: false,
+      },
       fcmOptions: { link: '/' },
     },
   };

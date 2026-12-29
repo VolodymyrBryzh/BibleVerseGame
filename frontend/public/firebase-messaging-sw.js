@@ -39,10 +39,15 @@ if (hasConfig) {
     const title = payload.data?.title || 'Слово Живе';
     const body = payload.data?.body || 'Час вивчити вірш дня!';
     const url = payload.data?.url || '/';
+    const tag = payload.data?.tag || 'daily-reminder';
     self.registration.showNotification(title, {
       body,
       icon: '/icon-192.png',
       badge: '/icon-192.png',
+      // Replace an existing notification with the same tag so a duplicate
+      // delivery of the same reminder does not stack in the notification tray.
+      tag,
+      renotify: false,
       data: { url },
     });
   });
